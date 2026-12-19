@@ -1,0 +1,12 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<title>GreenBridge</title>
+<script>
+// Les QR codes ouvrent /P/NUMERO : GitHub Pages n'a pas cette page, on renvoie vers la fiche produit.
+(function () {
+  var m = location.pathname.match(/^\/p\/([A-Za-z0-9-]{6,20})\/?$/i);
+  if (m) location.replace('/produit.html?id=' + encodeURIComponent(m[1].toUpperCase()));
+})();
+</script>
+<style>body{margin:0;font:16px/1.5 system-ui,sans-serif;background:#F6F3EA;color:#0F3B2A;display:grid;place-items:center;min-height:100vh;text-align:center}a{color:#0F3B2A;font-weight:700}</style>
+</head><body><div><h1>Page introuvable</h1><p><a href="/">Retour à l'accueil GreenBridge</a></p></div></body></html>

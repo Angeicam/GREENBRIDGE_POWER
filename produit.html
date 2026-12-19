@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow">
+<title>GreenBridge – Mon produit</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Archivo:wght@700;800;900&family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/gb.css">
+<style>
+.hero{background:radial-gradient(120% 90% at 50% 38%,var(--vert2) 0%,var(--vert) 55%,#0A2A1E 100%);color:var(--ivoire);padding:22px 0 30px;text-align:center;overflow:hidden}
+.hero h1{font-size:clamp(28px,7vw,44px);font-weight:900;letter-spacing:-.02em}.hero p{color:#D9D3C1;margin:6px 0 0}
+.stage{position:relative;width:min(100%,460px);height:400px;margin:6px auto 0}.stage canvas{position:absolute;inset:0;width:100%;height:100%}
+.prod{position:absolute;left:50%;top:46%;transform:translate(-50%,-50%);height:250px;width:auto;max-width:80%;object-fit:contain;filter:drop-shadow(0 18px 22px rgba(0,0,0,.45))}
+.chip{display:inline-block;margin-top:4px;padding:6px 14px;border-radius:99px;background:rgba(255,255,255,.1);border:1px solid rgba(226,196,106,.5);font-weight:600;font-size:14px;letter-spacing:.04em}
+.auth{display:flex;gap:12px;align-items:flex-start}.auth svg{flex:none}
+</style>
+</head>
+<body>
+<header class="top"><div class="w"><a class="brand" href="/">GREENBRIDGE<small>TECHNOLOGIES</small></a></div></header>
+<section class="hero"><div class="w">
+  <h1 id="tNom">GreenBridge</h1>
+  <p id="tSous">Chargement de la fiche…</p>
+  <div class="stage" aria-hidden="true">
+    <canvas id="cBack"></canvas>
+    <img id="photo" class="prod" alt="" hidden>
+    <svg id="dessin" class="prod" viewBox="0 0 200 250"><defs><linearGradient id="bx" x1="0" x2="1"><stop offset="0" stop-color="#1D3478"/><stop offset=".55" stop-color="#2B4AA0"/><stop offset="1" stop-color="#172A60"/></linearGradient></defs><rect x="20" y="10" width="160" height="230" rx="18" fill="url(#bx)"/><rect x="62" y="40" width="76" height="76" rx="6" fill="#3FAE6B"/><text x="100" y="160" text-anchor="middle" font-family="Archivo,sans-serif" font-weight="800" font-size="17" fill="#3FAE6B" letter-spacing="2">GREENBRIDGE</text></svg>
+    <canvas id="cFront"></canvas>
+  </div>
+  <span class="chip" id="tSerie" hidden></span>
+</div></section>
+<main><div class="w">
+  <section class="card" id="inconnu" hidden><h2>Numéro inconnu</h2><p id="inconnuTxt">Ce QR code ne correspond à aucun produit GreenBridge.</p></section>
+  <section class="card auth" id="authOk" hidden>
+    <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="#1E7A46" stroke-width="2" aria-hidden="true"><path d="M12 2l8 3v6c0 5-3.5 9-8 11-4.5-2-8-6-8-11V5z"/><path d="M8.5 12l2.5 2.5 4.5-5"/></svg>
+    <div><h2 style="margin-bottom:4px">Produit authentique GreenBridge</h2><p class="muted" style="margin:0" id="authTxt"></p></div>
+  </section>
+  <section class="card auth" id="authAttente" hidden>
+    <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/></svg>
+    <div><h2 style="margin-bottom:4px">Fiche en cours d'enregistrement</h2><p class="muted" style="margin:0">Ce numéro existe mais n'est pas encore enregistré par notre atelier. Si vous venez de l'acheter et avez un doute, écrivez-nous.</p></div>
+  </section>
+  <section class="card" id="infos" hidden><h2>Votre appareil</h2><div class="facts">
+    <div class="fact"><b id="fNom"></b><span>Modèle</span></div>
+    <div class="fact"><b id="fCap"></b><span>Capacité</span></div>
+    <div class="fact"><b id="fFab"></b><span>Fabriqué à Abidjan</span></div>
+    <div class="fact"><b id="fGar"></b><span>Garantie jusqu'à</span></div>
+  </div></section>
+  <section class="card" id="conseils" hidden><h2>Bien utiliser votre appareil</h2><ul>
+    <li>Rechargez-le avec un chargeur USB-C de bonne qualité.</li>
+    <li>L'écran affiche la charge restante : rechargez-le avant qu'il soit vide.</li>
+    <li>Évitez la chaleur : ne le laissez pas au soleil ni dans une voiture fermée.</li>
+    <li>Gardez-le à l'abri de l'eau et des chocs, et ne l'ouvrez pas.</li>
+    <li>S'il ne sert pas pendant longtemps, rangez-le chargé à moitié et rechargez-le tous les 2 à 3 mois.</li>
+  </ul></section>
+  <section class="card"><h2>Besoin d'aide ?</h2>
+    <p style="margin-top:0">Notre service après-vente vous répond sur WhatsApp. Votre numéro de série est déjà dans le message.</p>
+    <a class="btn wa" id="wa" href="https://wa.me/2250172611537">Écrire au SAV sur WhatsApp</a>
+    <p class="muted">WhatsApp : <span id="waTxt">01 72 61 15 37</span> · <a href="/">greenbridge-technologies.com</a></p>
+  </section>
+</div></main>
+<script type="module" src="/produit.js"></script>
+</body></html>

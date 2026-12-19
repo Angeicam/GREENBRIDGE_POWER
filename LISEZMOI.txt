@@ -1,16 +1,41 @@
-GREENBRIDGE - OU METTRE QUOI
-============================
+GREENBRIDGE - PAGES PRODUITS ET ATELIER POUR GITHUB PAGES (sans PHP)
+===================================================================
+Base de donnees gratuite : Google Firebase (offre gratuite "Spark", sans carte bancaire).
 
-CE ZIP (site_greenbridge) -> dans votre depot GitHub, A LA RACINE (la ou il y a index.html)
-   p.php            page client, ouverte par le QR
-   atelier-gb.php   atelier cache (renommez-le si vous voulez, ex. atelier-k7x2.php)
-   gb_lib.php       reglages + couleurs du site (en haut du fichier)
-   .htaccess        si vous en avez deja un : ajoutez seulement le bloc "GreenBridge"
-   -> Sur github.com : votre depot > Add file > Upload files > glissez les 4 fichiers > Commit.
-   -> Hostinger met le site a jour tout seul (comme pour vos autres pages).
+A) CREER LA BASE FIREBASE (une seule fois, environ 10 minutes)
+ 1. Allez sur console.firebase.google.com (compte Google) > "Creer un projet" > nom : greenbridge
+    (Google Analytics : desactive, inutile).
+ 2. Menu "Firestore Database" > "Creer une base de donnees" > mode production >
+    emplacement europe-west (le plus proche) > Activer.
+ 3. Onglet "Regles" > effacez tout > collez le contenu de regles_firestore.txt > "Publier".
+ 4. Menu "Authentication" > "Commencer" > "E-mail/Mot de passe" > Activer > Enregistrer.
+ 5. Authentication > "Utilisateurs" > "Ajouter un utilisateur" : votre e-mail + mot de passe.
+    Faites de meme pour chaque technicien (un compte chacun).
+ 6. Authentication > "Parametres" > "Actions des utilisateurs" : DECOCHEZ "Activer la creation
+    (inscription)". Ainsi personne d'autre ne peut se creer un compte.
+ 7. Authentication > Parametres > "Domaines autorises" > ajoutez greenbridge-technologies.com
+    et www.greenbridge-technologies.com.
+ 8. Roue dentee > "Parametres du projet" > en bas "Vos applications" > icone Web </> >
+    nom : site > "Enregistrer". Copiez les valeurs apiKey, authDomain, projectId, appId
+    dans le fichier firebase-config.js (a la place de COLLEZ-ICI).
 
-L'AUTRE ZIP (generateur_qr_greenbridge) -> sur VOTRE ORDINATEUR, PAS sur le site.
-   Il sert seulement a fabriquer les fichiers 3MF des carres QR pour la K2 Plus.
+B) METTRE LES PAGES SUR LE SITE
+ 9. Sur github.com > votre depot > "Add file" > "Upload files" > glissez TOUS les fichiers
+    du dossier a_mettre_sur_github (a la racine, a cote de index.html) > "Commit changes".
+    Si vous avez deja un 404.html : envoyez-le moi avant de le remplacer.
+10. Attendez 1 a 2 minutes (GitHub Pages se met a jour).
 
-LES DONNEES ET LES PHOTOS : rien a faire. Elles se rangent toutes seules sur Hostinger
-   dans un dossier gb_data a cote du site (jamais sur GitHub).
+C) UTILISER
+ - Atelier : https://www.greenbridge-technologies.com/atelier.html  (e-mail + mot de passe)
+   Vous pouvez renommer atelier.html (ex. atelier-k7x2.html) : rien d'autre a changer.
+   A la premiere connexion, les produits 10K / 12K / 20K et les formats de cellules sont crees.
+   Onglet Catalogue : ajoutez vos photos de produits et vos futurs produits.
+ - Client : https://www.greenbridge-technologies.com/P/10K-2612-001 (l'adresse du QR).
+ - Telephone connecte a l'atelier : le scan du QR ouvre directement la fiche de montage.
+
+A SAVOIR
+ - La cle "apiKey" dans firebase-config.js n'est pas un secret : chez Firebase elle est faite
+   pour etre publique. La protection, ce sont les regles (etape 3) et les comptes (etapes 5-6) :
+   sans compte, personne ne lit les cellules ni ne modifie quoi que ce soit.
+ - Sauvegarde : atelier > Packs > boutons CSV (Excel).
+ - Les fichiers PHP et .htaccess des versions precedentes ne servent plus : ne les mettez pas.

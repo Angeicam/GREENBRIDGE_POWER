@@ -1,0 +1,22 @@
+/* GreenBridge - charte des pages produit et atelier : changez ces couleurs pour coller a votre site */
+:root{--vert:#0F3B2A;--vert2:#1A5440;--or:#E2C46A;--ivoire:#F6F3EA;--energie:#3FE08F;
+color-scheme:light dark;--bg:light-dark(var(--ivoire),#0B1A13);--card:light-dark(#fff,#12261C);--ink:light-dark(var(--vert),#EEF1E8);--soft:light-dark(#4F5D56,#B3C1B8);--line:light-dark(#DDD5BF,#28402F);--warn:light-dark(#9A3412,#FDBA74);--ok:light-dark(#1E7A46,#6EE7A0)}
+*{box-sizing:border-box;min-width:0}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,-apple-system,Segoe UI,sans-serif}
+h1,h2,h3{font-family:Archivo,Inter,sans-serif;line-height:1.08;margin:0}a{color:inherit}
+header.top{background:var(--vert);color:var(--ivoire)}header.top .w{display:flex;justify-content:space-between;align-items:center;min-height:62px;gap:12px}
+.brand{font-family:Archivo,sans-serif;font-weight:800;letter-spacing:.2em;font-size:15px;text-decoration:none}.brand small{display:block;font-size:9px;letter-spacing:.5em;color:var(--or)}
+.w{max-width:1000px;margin:auto;padding:0 16px}main .w{display:grid;gap:14px;padding-top:16px;padding-bottom:48px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px}.card h2{font-size:21px;margin-bottom:10px}
+.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));gap:12px}.fact{border-top:1px solid var(--line);padding-top:8px}
+.fact b{display:block;font-size:20px;font-family:Archivo,sans-serif}.fact span,.muted{color:var(--soft);font-size:14px}
+button,.btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 16px;border-radius:11px;border:0;background:var(--ink);color:var(--bg);font:inherit;font-weight:700;cursor:pointer;text-decoration:none;gap:6px}
+button:disabled{opacity:.5;cursor:wait}.btn.wa{background:#25A35A;color:#fff}button.ghost,.btn.ghost{background:transparent;color:var(--ink);border:1px solid var(--line)}
+input,select,textarea{font:inherit;font-size:16px;min-height:44px;border-radius:10px;border:1px solid var(--line);padding:6px 10px;background:var(--bg);color:var(--ink);width:100%}
+label{font-size:14px;font-weight:600}.g{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:10px;align-items:end}
+table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:7px 6px;border-bottom:1px solid var(--line);font-size:15px;white-space:nowrap}.scroll{overflow-x:auto}
+.ok{color:var(--ok);font-weight:700}.bad{color:var(--warn);font-weight:700}.tabs{display:flex;gap:8px;flex-wrap:wrap}
+.gA,.gB,.gR{display:inline-block;min-width:28px;text-align:center;border-radius:7px;font-weight:800;font-size:13px;padding:2px 6px}
+.gA{background:#1E7A46;color:#fff}.gB{background:#E2C46A;color:#3A2A00}.gR{background:#9A3412;color:#fff}
+ul{padding-left:20px;margin:0;display:grid;gap:5px}:focus-visible{outline:3px solid var(--or);outline-offset:2px}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}

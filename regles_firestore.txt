@@ -1,0 +1,13 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function equipe() { return request.auth != null; }
+    // visible par les clients (page produit)
+    match /produits/{id}     { allow read: if true; allow write: if equipe(); }
+    match /formats/{id}      { allow read: if true; allow write: if equipe(); }
+    match /photos/{id}       { allow read: if true; allow write: if equipe(); }
+    match /packs_public/{id} { allow read: if true; allow write: if equipe(); }
+    // tout le reste (fiches des packs, cellules, compteurs) : equipe connectee uniquement
+    match /{document=**}     { allow read, write: if equipe(); }
+  }
+}
