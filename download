@@ -1,0 +1,7 @@
+# --- GreenBridge : pages des powerbanks (QR codes) ---------------------------
+RewriteEngine On
+RewriteRule ^[Pp]/([A-Za-z0-9-]+)/?$ p.php?id=$1 [L,QSA]
+<Files "gb_lib.php">
+  Require all denied
+</Files>
+# ---------------------------------------------------------------------------

@@ -1,0 +1,16 @@
+GREENBRIDGE - OU METTRE QUOI
+============================
+
+CE ZIP (site_greenbridge) -> dans votre depot GitHub, A LA RACINE (la ou il y a index.html)
+   p.php            page client, ouverte par le QR
+   atelier-gb.php   atelier cache (renommez-le si vous voulez, ex. atelier-k7x2.php)
+   gb_lib.php       reglages + couleurs du site (en haut du fichier)
+   .htaccess        si vous en avez deja un : ajoutez seulement le bloc "GreenBridge"
+   -> Sur github.com : votre depot > Add file > Upload files > glissez les 4 fichiers > Commit.
+   -> Hostinger met le site a jour tout seul (comme pour vos autres pages).
+
+L'AUTRE ZIP (generateur_qr_greenbridge) -> sur VOTRE ORDINATEUR, PAS sur le site.
+   Il sert seulement a fabriquer les fichiers 3MF des carres QR pour la K2 Plus.
+
+LES DONNEES ET LES PHOTOS : rien a faire. Elles se rangent toutes seules sur Hostinger
+   dans un dossier gb_data a cote du site (jamais sur GitHub).
