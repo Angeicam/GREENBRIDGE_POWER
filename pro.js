@@ -206,7 +206,9 @@ async function chargerBase() {
     COMP = {}; co.forEach(d => COMP[d.id] = { code: d.id, ...d.data() }); ENV = {}; en.forEach(d => ENV[d.id] = { id: d.id, ...d.data() });
     NOM = {}; no.forEach(d => NOM[d.id] = d.data()); CONSO = mc.docs.map(d => d.data()); }
 }
-async function photos() { if (PH) return PH; PH = {}; (await getDocs(collection(db, "photos"))).forEach(d => PH[d.id] = d.data().data); return PH; }
+// Images du site (dossier /produits) utilisees tant qu'aucune photo n'est ajoutee dans la fiche produit
+const IMG_SITE = ["ONLY", "MINI", "CORE", "PLUS", "ECO", "AFRIC", "PRO", "RECK", "WIRE", "WLESS", "TECH", "LAPP", "LAP", "WIFI", "LFP12", "V1", "V2", "V3"];
+async function photos() { if (PH) return PH; PH = {}; (await getDocs(collection(db, "photos"))).forEach(d => PH[d.id] = d.data().data); IMG_SITE.forEach(c => { if (!PH[c]) PH[c] = `/produits/${c}.jpg?v=1`; }); return PH; }
 
 // ---------- navigation ----------
 const PAGES = [
