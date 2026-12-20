@@ -139,11 +139,11 @@ onAuthStateChanged(auth, async user => {
   try {
     const pr = await getDoc(doc(db, "profils", user.uid));
     const d = pr.exists() ? pr.data() : {};
-    MOI = { uid: user.uid, email: user.email, nom: d.nom || user.email.split("@")[0], role: d.role || "" };
+    MOI = { uid: user.uid, email: user.email, nom: d.nom || user.email.split("@")[0], role: d.role || "", droits: d.droits || {}, admin: false };
     if (!MOI.role) return accesEnAttente(pr.exists());
     await chargerBase();
   } catch (e) { console.error(e); V.innerHTML = `<div class="card"><b>Connexion à la base impossible.</b><p class="muted">${esc(e.message)}</p></div>`; return; }
-  $("avatar").textContent = MOI.nom.slice(0, 1).toUpperCase(); $("moiNom").textContent = MOI.nom; $("moiRole").textContent = ROLES[MOI.role] || MOI.role;
+  $("avatar").textContent = MOI.nom.slice(0, 1).toUpperCase(); $("moiNom").textContent = MOI.nom; $("moiRole").textContent = MOI.admin ? "Associé · administrateur" : (ROLES[MOI.role] || MOI.role);
   afficher();
   if (A()) verifierRapport();
 });
@@ -164,7 +164,14 @@ async function accesEnAttente(existe) {
   if (!existe) { try { await setDoc(doc(db, "profils", MOI.uid), { nom: MOI.nom, email: MOI.email, role: "" }); } catch (e) {} }
   V.innerHTML = `<div class="card verrou">${I("cadenas")}<h1 style="margin:10px 0">Accès en attente</h1><p>Votre compte <b>${esc(MOI.email)}</b> est bien connecté, mais aucun rôle ne lui est encore attribué.</p><p class="muted">Demandez à un associé d'ouvrir Réglages › Équipe et de vous donner le rôle Vendeur, Technicien ou Associé.</p><button class="ghost" onclick="location.reload()">Actualiser</button></div>`;
 }
+// ---------- droits d'ecriture : le proprietaire a tout ; les autres demandent, onglet par onglet
+const MODULES = { ventes: "Caisse, ventes et encaissements", stock: "Stock des produits", produits: "Produits, marges et nomenclatures", achats: "Achats, envois et composants", finances: "Dépenses et apports", reglages: "Réglages (société, objectifs, listes, import)", atelier: "Atelier (lots, tests, packs)" };
+const PAGE_MOD = { caisse: "ventes", ventes: "ventes", vente: "ventes", credits: "ventes", stock: "stock", produits: "produits", produit: "produits", achats: "achats", depenses: "finances", reglages: "reglages" };
+const peut = m => MOI.admin || !!MOI.droits?.[m] || (MOI.role === "vendeur" && ["ventes", "stock"].includes(m)) || (MOI.role === "technicien" && ["stock", "atelier"].includes(m));
+let DEMANDES = [];
 async function chargerBase() {
+  try { const pr = await getDoc(doc(db, "config", "proprietaire")); MOI.admin = pr.exists() && pr.data().uid === MOI.uid; } catch (e) {}
+  if (MOI.admin) { try { DEMANDES = (await getDocs(query(collection(db, "demandes"), where("statut", "==", "attente")))).docs.map(d => ({ id: d.id, ...d.data() })); } catch (e) { DEMANDES = []; } }
   const [cfg, ps, st, cs] = await Promise.all([getDoc(doc(db, "config", "societe")), getDocs(collection(db, "produits")), getDocs(collection(db, "stocks")),
     A() ? getDocs(collection(db, "couts")) : Promise.resolve(null)]);
   CFG = { ...CFG_DEFAUT, ...(cfg.exists() ? cfg.data() : {}) };
@@ -186,7 +193,7 @@ const PAGES = [
   ["rapports", "Rapports", "rapports", ["associe"]], ["reglages", "Réglages", "reglages", ["associe"]]];
 let rapportDu = null;
 function menu(actif) {
-  $("menu").innerHTML = PAGES.filter(p => p[3].includes(MOI.role)).map(([k, n, ic]) => `<a href="#/${k}" class="${k === actif ? "on" : ""}">${I(ic)}<span>${n}</span>${k === "rapports" && rapportDu ? '<b class="pastille">1</b>' : ""}</a>`).join("")
+  $("menu").innerHTML = PAGES.filter(p => p[3].includes(MOI.role)).map(([k, n, ic]) => `<a href="#/${k}" class="${k === actif ? "on" : ""}">${I(ic)}<span>${n}</span>${k === "rapports" && rapportDu ? '<b class="pastille">1</b>' : ""}${k === "reglages" && MOI.admin && DEMANDES.length ? `<b class="pastille">${DEMANDES.length}</b>` : ""}</a>`).join("")
     + (["associe", "technicien"].includes(MOI.role) ? `<div class="sep"></div><a href="/atelier.html" class="ext">${I("atelier")}<span>Atelier</span></a>` : "");
 }
 window.addEventListener("hashchange", afficher);
@@ -201,7 +208,32 @@ async function afficher() {
   V.innerHTML = '<p class="charge">Chargement…</p>';
   try { await ({ accueil: vAccueil, pilotage: vPilotage, caisse: vCaisse, ventes: vVentes, vente: vVente, produit: vProduit, associe: vAssocie, achats: vAchats, credits: vCredits, stock: vStock, produits: vProduits, depenses: vDepenses, associes: vAssocies, rapports: vRapports, reglages: vReglages })[page](arg); }
   catch (e) { console.error(e); V.innerHTML = `<div class="card"><b>Une erreur est survenue.</b><p class="muted">${esc(e.message || e)}</p></div>`; }
+  const mod = PAGE_MOD[page], lecture = mod && !peut(mod);
+  document.body.classList.toggle("lecture", !!lecture); document.body.dataset.module = mod || "";
+  if (lecture) V.insertAdjacentHTML("afterbegin", `<div class="alerte info" id="bandeauLecture" style="margin:0 0 16px;align-items:center;flex-wrap:wrap">${I("cadenas")}<div style="flex:1"><b>Lecture seule.</b> Vous pouvez consulter cette page, mais pas la modifier : « ${esc(MODULES[mod])} ». Seul l'administrateur peut vous donner ce droit.</div><button class="vif petit" data-lire id="bDemande">${I("plus")} Demander le droit d'écrire</button></div>`);
+  if ($("bDemande")) $("bDemande").onclick = () => demanderDroit(mod);
+  if (MOI.admin && DEMANDES.length && page === "accueil") V.insertAdjacentHTML("afterbegin", `<div class="alerte info" style="margin:0 0 16px">${I("cadenas")}<div><b>${DEMANDES.length} demande(s) de droit d'écriture</b> en attente : ${DEMANDES.map(d => esc(d.nom) + " (" + esc(MODULES[d.module] || d.module) + ")").join(", ")}. <a href="#/reglages/equipe"><b>Répondre</b></a></div></div>`);
   window.scrollTo(0, 0);
+}
+// en lecture seule : on bloque l'enregistrement (formulaires et boutons d'action), on garde la navigation, les filtres et les exports
+const AUTORISE = "#bRap,#bPdfI,[data-lire],[data-o],[data-m],[data-pre],[data-pdf],[data-pdfs],[data-href],[data-fermer],[data-h],[data-c],#bX,#bPDF,#bTout,#bScan,#bFiche,.lien,.onglets button,.puces-filtre button,#bDemande,#bEnvoyerDemande";
+function bloquer(e) {
+  if (!document.body.classList.contains("lecture")) return;
+  if (e.type === "submit") { if (e.target.id === "fDem") return; e.preventDefault(); e.stopImmediatePropagation(); toast("Lecture seule : demandez le droit d'écrire à l'administrateur.", 1); return; }
+  const b = e.target.closest("button, .tuile, label.btn"); if (!b || b.closest(AUTORISE) || b.matches(AUTORISE)) return;
+  if (b.type === "submit" && b.closest("form")?.id === "fDem") return;
+  e.preventDefault(); e.stopImmediatePropagation(); toast("Lecture seule : demandez le droit d'écrire à l'administrateur.", 1);
+}
+for (const el of [V, $("dlgC")]) { el.addEventListener("click", bloquer, true); el.addEventListener("submit", bloquer, true); }
+function demanderDroit(mod) {
+  const d = fenetre(`<h2>Demander le droit d'écrire</h2><p class="muted" style="margin:0 0 14px">L'administrateur recevra votre demande dans Réglages › Équipe et pourra l'accorder onglet par onglet.</p>
+    <form id="fDem"><div style="display:grid;gap:4px">${Object.entries(MODULES).map(([k, t]) => `<label class="case"><input type="checkbox" name="m" value="${k}" ${k === mod ? "checked" : ""} ${MOI.droits?.[k] ? "disabled" : ""}> ${t}${MOI.droits?.[k] ? ' <span class="puce">déjà accordé</span>' : ""}</label>`).join("")}</div>
+    <label style="margin-top:12px">Pourquoi ? (facultatif)<input name="motif" placeholder="Ex. : je m'occupe des achats au Sénégal"></label>
+    <div class="pied"><button type="button" class="ghost" data-fermer>Annuler</button><button class="vif" id="bEnvoyerDemande">Envoyer la demande</button></div></form>`);
+  d.querySelector("#fDem").addEventListener("submit", async ev => { ev.preventDefault(); const ms = [...ev.target.querySelectorAll("[name=m]:checked")].map(x => x.value); if (!ms.length) return toast("Choisissez au moins un onglet.", 1);
+    const b = writeBatch(db), now = new Date().toISOString();
+    for (const m of ms) b.set(doc(db, "demandes", MOI.uid + "-" + m), { uid: MOI.uid, nom: MOI.nom, email: MOI.email, module: m, motif: ev.target.motif.value.trim(), le: now, statut: "attente" });
+    await b.commit(); fermer(); toast("Demande envoyée à l'administrateur."); });
 }
 
 // ---------- donnees ----------
@@ -249,7 +281,7 @@ const jauge = (v, obj, txt) => { const p = obj ? v / obj * 100 : 0, c = p >= 100
   return `<div style="margin-bottom:12px"><div style="display:flex;justify-content:space-between;gap:10px;font-size:14px;margin-bottom:5px"><span>${txt}</span><b style="color:${c}">${obj ? nf(p) + " %" : "—"}</b></div><div class="barre" style="height:10px"><i style="width:${Math.min(100, p)}%;background:${c}"></i></div></div>`; };
 
 // ---------- premier usage : importer les fichiers Excel en un clic
-const bandeauImport = () => A() && !ACH.length ? `<div class="card" id="bandeau" style="margin-bottom:16px;border:2px solid var(--energie);background:#F1FBF5">
+const bandeauImport = () => MOI.admin && !ACH.length ? `<div class="card" id="bandeau" style="margin-bottom:16px;border:2px solid var(--energie);background:#F1FBF5">
   <div class="h" style="font-size:20px">${I("dl")} Vos données Excel ne sont pas encore dans GreenBridge Pro</div>
   <p style="margin:0 0 14px">Un seul fichier suffit : <b>GreenBridge_donnees_a_importer.xlsx</b>, votre fichier Excel prérempli (vous pouvez le corriger avant). Il contient, déjà nettoyés : vos produits et prix de vente, <b>tous vos prix d'achat mois par mois</b>, les cellules 18650 et LiFePO4, BMS, câbles, filaments, la nomenclature, les envois, les 123 ventes, les apports et les dépenses.</p>
   <label class="btn vif" style="cursor:pointer;min-height:54px;font-size:16px">${I("dl")} Choisir le fichier et importer<input type="file" id="fjB" accept=".xlsx,.json" hidden></label> <span id="resB" class="muted" style="margin-left:10px"></span></div>` : "";
@@ -1351,13 +1383,27 @@ async function vReglages(arg) {
     $("bApe").onclick = () => fenetre(`<h2>Aperçu</h2><div class="apercu">${htmlTicket({ num: "V-0000-0000", date: aujourdhui(), le: new Date().toISOString(), vendeur: MOI.nom, client: { nom: "Client test" }, lignes: [{ nom: "GreenCore", qte: 1, pu: 6000, serie: "10K-2612-001", garantie_mois: 12 }], total: 6000, paye: 6000, reste: 0, paiements: [{ mode: "Espèces", montant: 6000, recu: 10000 }] })}</div><div class="pied"><button data-fermer>Fermer</button></div>`);
   }
   if (ongletR === "equipe") {
-    const pr = await toutes("profils");
-    R.innerHTML = `<div class="card"><div class="h">Comptes et rôles</div><p class="muted" style="margin-top:-6px">Pour ajouter une personne : console Firebase › Authentication › Ajouter un utilisateur (e-mail + mot de passe). Elle se connecte une première fois ici ou à l'atelier, puis apparaît dans cette liste : choisissez son rôle.</p>
-      <div class="scroll"><table><thead><tr><th>Nom</th><th>E-mail</th><th>Rôle</th><th></th></tr></thead><tbody>${pr.map(p => `<tr><td><input data-nom="${esc(p.id)}" value="${esc(p.nom || "")}" style="min-height:38px"></td><td>${esc(p.email || "")}</td>
-        <td><select data-role="${esc(p.id)}" style="min-height:38px" ${p.id === MOI.uid ? "disabled" : ""}><option value="">— aucun accès</option>${Object.entries(ROLES).map(([k, t]) => `<option value="${k}" ${p.role === k ? "selected" : ""}>${t}</option>`).join("")}</select></td><td><button class="ghost petit" data-sv="${esc(p.id)}">Enregistrer</button></td></tr>`).join("")}</tbody></table></div>
-      <div class="grille g3" style="margin-top:18px"><div class="alerte okk" style="margin:0"><div><b>Associé</b> : tout, y compris finances, prix d'achat, marges, réglages et rôles.</div></div><div class="alerte info" style="margin:0"><div><b>Vendeur</b> : caisse, ventes, crédits, stock. Aucun prix d'achat ni marge.</div></div><div class="alerte info" style="margin:0"><div><b>Technicien</b> : atelier (cellules, packs, SAV) et stock. Aucun montant.</div></div></div></div>`;
-    R.querySelectorAll("[data-sv]").forEach(b => b.onclick = async () => { const id = b.dataset.sv, o = { nom: R.querySelector(`[data-nom="${id}"]`).value.trim() }; if (id !== MOI.uid) o.role = R.querySelector(`[data-role="${id}"]`).value;
-      await setDoc(doc(db, "profils", id), o, { merge: true }); toast("Compte mis à jour."); if (id === MOI.uid) { MOI.nom = o.nom; $("moiNom").textContent = o.nom; } });
+    if (!MOI.admin) { R.innerHTML = `<div class="card">${vide("cadenas", "Réservé à l'administrateur", "Seul l'administrateur gère les comptes et les droits. Pour obtenir un droit d'écriture, utilisez le bouton « Demander le droit d'écrire » sur la page concernée.")}<p style="text-align:center"><b>Vos droits d'écriture :</b> ${Object.entries(MODULES).filter(([k]) => peut(k)).map(([, t]) => esc(t)).join(", ") || "aucun (lecture seule)"}</p></div>`; return; }
+    const [pr, dm] = await Promise.all([toutes("profils"), toutes("demandes")]), att = dm.filter(x => x.statut === "attente"), hist = dm.filter(x => x.statut !== "attente").sort((x, y) => (y.repondu_le || "").localeCompare(x.repondu_le || "")).slice(0, 15);
+    const mods = Object.entries(MODULES);
+    R.innerHTML = `${att.length ? `<div class="card" style="margin-bottom:16px;border:2px solid var(--or)"><div class="h">Demandes en attente <small>${att.length}</small></div><div class="scroll"><table><tbody>${att.map(x => `<tr><td><b>${esc(x.nom)}</b><br><span class="muted">${esc(x.email || "")}</span></td><td><b>${esc(MODULES[x.module] || x.module)}</b>${x.motif ? `<br><span class="muted">« ${esc(x.motif)} »</span>` : ""}</td><td class="muted">${dateFr((x.le || "").slice(0, 10))}</td><td style="white-space:nowrap"><button class="vif petit" data-ok="${esc(x.id)}">${I("ok")} Accorder</button> <button class="danger petit" data-non="${esc(x.id)}">Refuser</button></td></tr>`).join("")}</tbody></table></div></div>` : ""}
+    <div class="card" style="margin-bottom:16px"><div class="h">Droits d'écriture par onglet <small>vous (administrateur) avez tous les droits</small></div>
+      <p class="muted" style="margin-top:-6px">Tous les associés peuvent <b>consulter</b> toutes les pages. Cochez ce que chacun peut <b>modifier</b>. Les vendeurs ont toujours la caisse et le stock, les techniciens l'atelier et le stock.</p>
+      <div class="scroll"><table><thead><tr><th>Personne</th><th>Rôle</th>${mods.map(([, t]) => `<th style="text-align:center;white-space:normal;min-width:90px;font-size:11px">${esc(t)}</th>`).join("")}<th></th></tr></thead><tbody>
+      ${pr.map(p => { const adm = p.id === MOI.uid; return `<tr><td><input data-nom="${esc(p.id)}" value="${esc(p.nom || "")}" style="min-height:36px;min-width:120px"><br><span class="muted" style="font-size:12px">${esc(p.email || "")}</span></td>
+        <td><select data-role="${esc(p.id)}" style="min-height:36px" ${adm ? "disabled" : ""}><option value="">— aucun accès</option>${Object.entries(ROLES).map(([k, t]) => `<option value="${k}" ${p.role === k ? "selected" : ""}>${t}</option>`).join("")}</select>${adm ? '<br><span class="puce">administrateur</span>' : ""}</td>
+        ${mods.map(([k]) => `<td style="text-align:center"><input type="checkbox" data-dr="${esc(p.id)}" value="${k}" style="width:20px;min-height:20px;accent-color:var(--vert3)" ${adm || p.droits?.[k] ? "checked" : ""} ${adm ? "disabled" : ""}></td>`).join("")}
+        <td>${adm ? "" : `<button class="ghost petit" data-sv="${esc(p.id)}">Enregistrer</button>`}</td></tr>`; }).join("")}</tbody></table></div>
+      <p class="muted" style="margin:12px 0 0">Ajouter une personne : console Firebase › Authentication › Ajouter un utilisateur. Elle se connecte une fois, puis apparaît ici.</p></div>
+    ${hist.length ? `<div class="card"><div class="h">Historique des demandes</div><table><tbody>${hist.map(x => `<tr><td>${esc(x.nom)}</td><td>${esc(MODULES[x.module] || x.module)}</td><td>${x.statut === "accordee" ? '<span class="puce">accordée</span>' : '<span class="puce rouge">refusée</span>'}</td><td class="muted">${dateFr((x.repondu_le || "").slice(0, 10))}</td></tr>`).join("")}</tbody></table></div>` : ""}`;
+    const repondre = async (id, ok) => { const x = dm.find(y => y.id === id), b = writeBatch(db), now = new Date().toISOString();
+      b.update(doc(db, "demandes", id), { statut: ok ? "accordee" : "refusee", repondu_le: now, repondu_par: MOI.nom });
+      if (ok) { const pp = pr.find(y => y.id === x.uid) || {}; b.set(doc(db, "profils", x.uid), { droits: { ...(pp.droits || {}), [x.module]: true } }, { merge: true }); }
+      await b.commit(); DEMANDES = DEMANDES.filter(y => y.id !== id); toast(ok ? "Droit accordé." : "Demande refusée."); afficher(); };
+    R.querySelectorAll("[data-ok]").forEach(b => b.onclick = () => repondre(b.dataset.ok, true));
+    R.querySelectorAll("[data-non]").forEach(b => b.onclick = () => repondre(b.dataset.non, false));
+    R.querySelectorAll("[data-sv]").forEach(b => b.onclick = async () => { const id = b.dataset.sv, dr = {}; R.querySelectorAll(`[data-dr="${id}"]`).forEach(c => dr[c.value] = c.checked);
+      await setDoc(doc(db, "profils", id), { nom: R.querySelector(`[data-nom="${id}"]`).value.trim(), role: R.querySelector(`[data-role="${id}"]`).value, droits: dr }, { merge: true }); toast("Droits enregistrés."); });
   }
   if (ongletR === "listes") {
     const L = [["emplacements", "Points de vente / lieux de stock"], ["modes", "Modes de paiement"], ["associes", "Associés (noms courts utilisés dans les fichiers)"], ["pays", "Pays"], ["categories_depenses", "Catégories de dépenses"], ["categories_apports", "Catégories d'apports"]];
@@ -1377,7 +1423,8 @@ async function vReglages(arg) {
     $("fC").addEventListener("submit", e => { e.preventDefault(); const ps = [...R.querySelectorAll("[name=p]")], ms = [...R.querySelectorAll("[name=m]")];
       sauver({ charges_fixes: ps.map((p, i) => ({ poste: p.value.trim(), montant: num(ms[i].value) || 0 })).filter(c => c.poste) }); });
   }
-  if (ongletR === "import") {
+  if (ongletR === "import" && !MOI.admin) { R.innerHTML = `<div class="card">${vide("cadenas", "Réservé à l'administrateur", "L'import remplace des données dans tous les onglets : seul l'administrateur peut le faire.")}</div>`; }
+  if (ongletR === "import" && MOI.admin) {
     R.innerHTML = `<div class="card" style="max-width:760px"><div class="h">Importer l'historique de vos fichiers Excel</div>
       <p>Choisissez le fichier Excel <b>GreenBridge_donnees_a_importer.xlsx</b> (préremplie avec vos données ; vous pouvez le corriger et le réimporter). Il contient, déjà nettoyés :</p>
       <ul style="line-height:1.8"><li>les <b>16 produits</b> et leurs prix (onglet « Prix de Ventes »)</li><li>les <b>prix d'achat unitaires mois par mois</b> (onglet « Achats produits »)</li><li>vos <b>objectifs</b>, les <b>composants</b> de votre nomenclature (CMP-01 à CMP-43 + cellules) et la composition de chaque produit (fichier « Déploiement 2027 »)</li><li>les <b>123 ventes</b> de mars à octobre 2026 (« données_ventes »)</li><li>les <b>46 apports</b> des associés et les <b>52 dépenses</b> (« Synthèse financière »)</li></ul>

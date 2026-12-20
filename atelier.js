@@ -68,7 +68,9 @@ onAuthStateChanged(auth, async user => {
   if (pk) history.replaceState(null, "", location.pathname + "#/pack/" + pk.serie);
   try {
     const pr = await getDoc(doc(db, "profils", user.uid));
-    MOI = { uid: user.uid, email: user.email, nom: pr.exists() && pr.data().nom ? pr.data().nom : user.email.split("@")[0], role: pr.exists() ? pr.data().role || "" : "" };
+    MOI = { uid: user.uid, email: user.email, nom: pr.exists() && pr.data().nom ? pr.data().nom : user.email.split("@")[0], role: pr.exists() ? pr.data().role || "" : "", droits: pr.exists() ? pr.data().droits || {} : {} };
+    try { const pp = await getDoc(doc(db, "config", "proprietaire")); MOI.admin = pp.exists() && pp.data().uid === user.uid; } catch (e) { MOI.admin = false; }
+    MOI.ecrit = MOI.admin || MOI.role === "technicien" || !!MOI.droits.atelier;
     if (!["associe", "technicien"].includes(MOI.role)) {
       if (!pr.exists()) { try { await setDoc(doc(db, "profils", user.uid), { nom: MOI.nom, email: user.email, role: "" }); } catch (e) {} }
       $("menu").innerHTML = "";
@@ -109,6 +111,9 @@ async function afficher() {
   V.innerHTML = '<p class="charge">Chargement…</p>';
   const f = { accueil: vAccueil, lots: vLots, lot: vLot, tester: vTester, monter: vMonter, pack: vPack, packs: vPacks, rapports: vRapports, reglages: vReglages }[page] || vAccueil;
   try { await f(arg); } catch (e) { console.error(e); V.innerHTML = `<div class="card"><b>Une erreur est survenue.</b><p class="muted">${esc(e.message || e)}</p></div>`; }
+  document.body.classList.toggle("lecture", !MOI.ecrit);
+  if (!MOI.ecrit) { V.insertAdjacentHTML("afterbegin", `<div class="alerte info" style="margin:0 0 16px;align-items:center;flex-wrap:wrap">${I("alerte")}<div style="flex:1"><b>Lecture seule.</b> Vous pouvez consulter l'atelier mais pas le modifier. Seul l'administrateur peut vous donner ce droit.</div><button class="vif petit" id="bDemande">Demander le droit d'écrire</button></div>`);
+    $("bDemande").onclick = async () => { await setDoc(doc(db, "demandes", MOI.uid + "-atelier"), { uid: MOI.uid, nom: MOI.nom, email: MOI.email, module: "atelier", motif: "", le: new Date().toISOString(), statut: "attente" }); toast("Demande envoyée à l'administrateur."); }; }
   window.scrollTo(0, 0);
 }
 const entete = (titre, sous, actions = "") => `<div class="entete"><div><h1>${titre}</h1>${sous ? `<p>${sous}</p>` : ""}</div><div class="actions">${actions}</div></div>`;
@@ -279,6 +284,15 @@ V.addEventListener("click", async e => {
   } catch (err) { toast("Action impossible : " + err.message, 1); }
 });
 const confirmer = t => window.confirm(t);
+// lecture seule : on bloque les enregistrements, on garde la navigation
+const LIBRE = "#bDemande,#bRap,#bTout,[data-href],[data-lot],[data-f],[data-o],[data-fermer],#bScan,a";
+function bloquer(e) {
+  if (!document.body.classList.contains("lecture")) return;
+  if (e.type === "submit") { e.preventDefault(); e.stopImmediatePropagation(); return toast("Lecture seule : demandez le droit d'écrire à l'administrateur.", 1); }
+  const b = e.target.closest("button"); if (!b || b.matches(LIBRE) || b.closest(LIBRE) || b.closest(".onglets") || b.closest(".puces-filtre")) return;
+  e.preventDefault(); e.stopImmediatePropagation(); toast("Lecture seule : demandez le droit d'écrire à l'administrateur.", 1);
+}
+for (const el of [V, $("dlgC")]) { el.addEventListener("click", bloquer, true); el.addEventListener("submit", bloquer, true); }
 
 // =====================================================================  TESTER
 async function vTester(code, derniere) {
