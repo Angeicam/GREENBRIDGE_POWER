@@ -20,3 +20,5 @@ table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:7px 6px;
 ul{padding-left:20px;margin:0;display:grid;gap:5px}:focus-visible{outline:3px solid var(--or);outline-offset:2px}
 [hidden]{display:none!important}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+
+.brand{display:inline-flex;align-items:center;gap:10px}.brand .logo-img{height:32px;width:auto}
