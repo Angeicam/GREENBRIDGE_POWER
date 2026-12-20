@@ -89,3 +89,6 @@ nav#menu a.ext{color:#9FB3A6;font-size:14px}
 #flot{display:none}
 @media (max-width:899px){#flot{display:flex;position:fixed;left:12px;right:12px;bottom:84px;z-index:15;justify-content:space-between;align-items:center;min-height:54px;border-radius:16px;background:var(--energie);color:var(--vert);font-weight:800;box-shadow:0 10px 30px -8px rgba(0,0,0,.35)}
  #flot[hidden]{display:none!important}}
+
+.kpis .kpi b{font-size:22px;white-space:nowrap}
+.kpis .kpi{padding:16px}
