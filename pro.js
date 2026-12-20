@@ -11,7 +11,7 @@ const CFG_DEFAUT = {
   taux: 655.957, emplacements: ["Boutique Abatta", "Sénégal", "France"], emplacement_defaut: "Boutique Abatta",
   modes: ["Espèces", "Wave", "Orange Money", "MTN MoMo", "Moov Money", "Virement / carte"], associes: ["Ange", "Ibrahima", "Sidya", "Kelly"],
   pays: ["Côte d'Ivoire", "Sénégal", "Autres"],
-  categories_depenses: ["Powerbank TELEPHONE", "Batterie LIFEPO4", "Powerbank WIFI", "Powerbank ORDINATEUR", "Powerbank TELEVISION", "Powerbank FRIGO", "Transport Logistique", "Exploitation", "Administratif", "Divers"],
+  categories_depenses: ["Achat marchandises / composants", "Powerbank TELEPHONE", "Batterie LIFEPO4", "Powerbank WIFI", "Powerbank ORDINATEUR", "Powerbank TELEVISION", "Powerbank FRIGO", "Transport Logistique", "Exploitation", "Administratif", "Divers"],
   categories_apports: ["Achat_marchandises", "Transport_logistique", "Société_administration", "Exploitation", "Divers", "Apport en capital"],
   charges_fixes: [{ poste: "Bureau / local", montant: 120000 }, { poste: "Électricité", montant: 40000 }, { poste: "Eau", montant: 10000 }, { poste: "Salaire (1 employé)", montant: 160000 },
     { poste: "Charges patronales CNPS", montant: 34000 }, { poste: "Transport personnel", montant: 100000 }, { poste: "Wifi, téléphone, divers", montant: 50000 }],
@@ -37,25 +37,64 @@ const enVente = () => tri(P).filter(p => p.en_vente !== false && (p.prix_vente >
 const stockDe = (code, emp) => { const q = STK[code]?.q || {}; return emp ? (q[emp] || 0) : Object.values(q).reduce((a, b) => a + b, 0); };
 const nouvelId = p => p + Date.now().toString(36).toUpperCase() + Math.random().toString(36).slice(2, 5).toUpperCase();
 // prix de revient : meme formule que le fichier Excel « Prix de Ventes »
-// prix d'achat unitaire : moyenne PONDEREE par les quantites (coût moyen pondéré), livraison mutualisée incluse
-function achatU(code) {
-  const t = CFG.taux || 655.957, L = ACH.filter(a => a.code === code && a.cout_u > 0).sort((a, b) => a.date.localeCompare(b.date));
-  const dernier = L[L.length - 1] || null, q = L.filter(a => a.qte > 0);
-  if (q.length) { const n = q.reduce((s, a) => s + a.qte, 0); return { f: q.reduce((s, a) => s + a.cout_u * a.qte, 0) / n, mode: "pondere", n: L.length, nq: q.length, qte: n, dernier, min: Math.min(...L.map(a => a.cout_u)), max: Math.max(...L.map(a => a.cout_u)) }; }
-  if (L.length) return { f: L.reduce((s, a) => s + a.cout_u, 0) / L.length, mode: "simple", n: L.length, nq: 0, qte: 0, dernier, min: Math.min(...L.map(a => a.cout_u)), max: Math.max(...L.map(a => a.cout_u)) };
-  const c = C[code]; if (c && +c.achat_eur) return { f: +c.achat_eur * t, mode: "manuel", n: 0, nq: 0, qte: 0, dernier: null };
-  return null;
+// ---------------------------------------------------------------- MOTEUR DE COUTS (transparent)
+// coût rendu d'une ligne d'achat = prix unitaire converti + frais locaux / unité + part du transport de son envoi
+// prix d'achat unitaire d'un article = moyenne PONDÉRÉE par les quantités de ses coûts rendus
+// prix de revient d'un produit = achat du produit / kit (s'il est acheté) + Σ composants de la nomenclature + main d'œuvre + autres
+const CATS_COMP = ["Cellules", "Électronique", "Boîtiers", "Connectique et câbles", "Emballage et étiquettes", "Batteries et BMS", "Solaire et onduleurs", "Consommables", "Autre"];
+const MODES_ENVOI = ["Avion", "Bateau", "Route", "Coursier express", "Bagage accompagné"];
+const BASES = { poids: "au poids", valeur: "à la valeur", quantite: "à la quantité" };
+const FRAIS_ENVOI = ["Fret", "Douane et taxes", "Transit / dédouanement", "Assurance", "Transport local", "Autre"];
+const MODE_ACHAT = { pondere: "moyenne pondérée par les quantités", simple: "moyenne simple : quantités à compléter", manuel: "prix de référence saisi", aucun: "aucun prix" };
+let COMP = {}, ENV = {}, NOM = {}, CONSO = [];
+const typeA = a => a.type || (COMP[a.code] ? "composant" : "produit");
+const nomArticle = (type, code) => type === "composant" ? (COMP[code]?.nom || code) : (P[code]?.nom || code);
+const taux = () => CFG.taux || 655.957;
+const enF = (v, devise, t) => (+v || 0) * (devise === "EUR" ? (t || taux()) : 1);
+const fraisEnvoi = e => (e?.frais || []).reduce((s, f) => s + enF(f.montant, f.devise), 0);
+const poidsLigne = a => (+a.poids_g || (typeA(a) === "composant" ? +COMP[a.code]?.poids_g : +P[a.code]?.poids_g) || 0);
+function baseEnvoi(e, a) { return e.base === "poids" ? a.qte * poidsLigne(a) : e.base === "quantite" ? a.qte : a.qte * enF(a.pu, a.devise, a.taux); }
+function partTransport(a) {           // F par unité
+  const e = a.envoi && ENV[a.envoi]; if (!e || !(a.qte > 0)) return 0;
+  const L = ACH.filter(x => x.envoi === a.envoi && x.qte > 0), S = L.reduce((s, x) => s + baseEnvoi(e, x), 0);
+  return S ? fraisEnvoi(e) * baseEnvoi(e, a) / S / a.qte : 0;
 }
-const MODE_ACHAT = { pondere: "moyenne pondérée par les quantités", simple: "moyenne simple : quantités à compléter", manuel: "prix saisi à la main" };
-function revient(code) {
-  const c = C[code] || {}, a = achatU(code), t = CFG.taux || 655.957;
-  if (!a && !C[code]) return null;
-  return Math.round((a ? a.f : 0) + (+c.nb_cellules || 0) * (+c.cout_cellule_eur || 0) * t + (+c.autres_fcfa || 0));
+const coutRendu = a => a.pu !== undefined && a.pu !== null ? enF(a.pu, a.devise, a.taux) + (+a.frais_u || 0) + partTransport(a) : (+a.cout_u || 0);
+function prixArticle(type, code) {
+  const L = ACH.filter(a => a.code === code && typeA(a) === type).map(a => ({ ...a, cu: coutRendu(a) })).filter(a => a.cu > 0).sort((a, b) => a.date.localeCompare(b.date));
+  const dernier = L[L.length - 1] || null, q = L.filter(a => a.qte > 0), mm = L.length ? { min: Math.min(...L.map(a => a.cu)), max: Math.max(...L.map(a => a.cu)) } : {};
+  if (q.length) { const n = q.reduce((s, a) => s + a.qte, 0); return { f: q.reduce((s, a) => s + a.cu * a.qte, 0) / n, mode: "pondere", n: L.length, qte: n, dernier, ...mm, lignes: L }; }
+  if (L.length) return { f: L.reduce((s, a) => s + a.cu, 0) / L.length, mode: "simple", n: L.length, qte: 0, dernier, ...mm, lignes: L };
+  const ref = type === "composant" ? +COMP[code]?.prix_ref : +C[code]?.achat_eur * taux();
+  return ref ? { f: ref, mode: "manuel", n: 0, qte: 0, dernier: null, lignes: [] } : null;
 }
-function conseille(code) {
-  const c = C[code] || {}, a = achatU(code), t = CFG.taux || 655.957; if (!a && !C[code]) return null;
-  return Math.ceil(((a ? a.f / t : 0) + (+c.nb_cellules || 0) * (+c.valo_cellule_eur || 0)) * (1 + (+c.marge || 0)) * t + (+c.autres_fcfa || 0));
+const achatU = code => prixArticle("produit", code);
+// fiche de coût détaillée d'un produit
+function ficheCout(code) {
+  const n = NOM[code], c = C[code] || {}, lignes = [], kit = achatU(code);
+  if (kit) lignes.push({ lib: n?.kit_lib || "Produit / kit acheté", type: "produit", code, qte: 1, pu: kit.f, src: kit, total: kit.f });
+  if (n && (n.lignes || []).length) {
+    for (const l of n.lignes) { const p = prixArticle("composant", l.comp); lignes.push({ lib: COMP[l.comp]?.nom || l.comp, type: "composant", code: l.comp, qte: +l.qte || 0, pu: p ? p.f : 0, src: p, total: (+l.qte || 0) * (p ? p.f : 0) }); }
+    if (+n.mo) lignes.push({ lib: "Main d'œuvre / assemblage", type: "mo", qte: 1, pu: +n.mo, total: +n.mo });
+    if (+n.autres) lignes.push({ lib: n.autres_lib || "Autres frais par unité", type: "autre", qte: 1, pu: +n.autres, total: +n.autres });
+  } else if (+c.nb_cellules) {          // ancien calcul (avant nomenclature)
+    lignes.push({ lib: "Cellules (" + c.nb_cellules + " × " + nf(c.cout_cellule_eur, 2) + " €)", type: "autre", qte: +c.nb_cellules, pu: enF(c.cout_cellule_eur, "EUR"), total: +c.nb_cellules * enF(c.cout_cellule_eur, "EUR") });
+    if (+c.autres_fcfa) lignes.push({ lib: "Autres frais", type: "autre", qte: 1, pu: +c.autres_fcfa, total: +c.autres_fcfa });
+  }
+  const total = lignes.reduce((s, l) => s + l.total, 0), manque = lignes.filter(l => l.type === "composant" && !l.src);
+  return { lignes, total, manque, complet: lignes.length > 0 && !manque.length };
 }
+function revient(code) { const f = ficheCout(code); return f.lignes.length ? Math.round(f.total) : null; }
+const margeCible = code => (NOM[code]?.marge ?? C[code]?.marge ?? (OBJ.marge_pct ? OBJ.marge_pct / 100 : 0.35));
+function conseille(code) { const r = revient(code); return r === null ? null : Math.ceil(r * (1 + +margeCible(code)) / 50) * 50; }
+// stock des composants = quantités reçues (envoi arrivé ou sans envoi) − consommations (production, atelier)
+function stockComp(code) {
+  const recu = ACH.filter(a => a.code === code && typeA(a) === "composant" && a.qte > 0 && (!a.envoi || ENV[a.envoi]?.statut === "arrive")).reduce((s, a) => s + a.qte, 0);
+  const enRoute = ACH.filter(a => a.code === code && typeA(a) === "composant" && a.qte > 0 && a.envoi && ENV[a.envoi] && ENV[a.envoi].statut !== "arrive").reduce((s, a) => s + a.qte, 0);
+  return { stock: recu + CONSO.filter(m => m.code === code).reduce((s, m) => s + m.qte, 0), enRoute };
+}
+const selectArticle = (sel, nameAttr = "art") => `<select name="${nameAttr}"><optgroup label="Produits (achetés finis ou en kit)">${tri(P).map(p => `<option value="produit|${esc(p.code)}" ${sel === "produit|" + p.code ? "selected" : ""}>${esc(p.nom)}</option>`).join("")}</optgroup>
+  ${CATS_COMP.map(c => { const l = Object.values(COMP).filter(x => (x.categorie || "Autre") === c).sort((a, b) => a.nom.localeCompare(b.nom)); return l.length ? `<optgroup label="Composants · ${esc(c)}">${l.map(x => `<option value="composant|${esc(x.code)}" ${sel === "composant|" + x.code ? "selected" : ""}>${esc(x.nom)}</option>`).join("")}</optgroup>` : ""; }).join("")}</select>`;
 
 const I = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${({
   bord: '<path d="M4 20V11M10 20V5M16 20v-7M21 20H3"/>', caisse: '<rect x="3" y="9" width="18" height="11" rx="2"/><path d="M7 9V5h10v4M7 14h2M11 14h2M15 14h2"/>',
@@ -76,7 +115,7 @@ const I = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${({
 let tT;
 function toast(t, ko) { const e = $("toast"); e.textContent = t; e.className = "vu" + (ko ? " ko" : ""); clearTimeout(tT); tT = setTimeout(() => e.className = "", 3400); }
 const dlg = $("dlg");
-function fenetre(html, fixe) { $("dlgC").innerHTML = html; dlg.dataset.fixe = fixe ? "1" : ""; if (!dlg.open) dlg.showModal(); return $("dlgC"); }
+function fenetre(html, fixe, large) { $("dlgC").innerHTML = html; dlg.dataset.fixe = fixe ? "1" : ""; dlg.style.width = large ? "min(1040px, calc(100% - 24px))" : ""; if (!dlg.open) dlg.showModal(); return $("dlgC"); }
 const fermer = () => { dlg.close(); arreterCamera(); };
 dlg.addEventListener("cancel", e => { if (dlg.dataset.fixe) e.preventDefault(); else arreterCamera(); });
 dlg.addEventListener("click", e => { if (e.target === dlg && !dlg.dataset.fixe) fermer(); if (e.target.closest("[data-fermer]")) fermer(); });
@@ -132,8 +171,10 @@ async function chargerBase() {
   P = {}; ps.forEach(d => P[d.id] = { code: d.id, ...d.data() });
   STK = {}; st.forEach(d => STK[d.id] = d.data());
   C = {}; if (cs) cs.forEach(d => C[d.id] = d.data());
-  if (A()) { const [ac, ob] = await Promise.all([getDocs(collection(db, "achats")), getDoc(doc(db, "config", "objectifs"))]);
-    ACH = ac.docs.map(d => ({ id: d.id, ...d.data() })); OBJ = { ...OBJ, ...(ob.exists() ? ob.data() : {}) }; }
+  if (A()) { const [ac, ob, co, en, no, mc] = await Promise.all([getDocs(collection(db, "achats")), getDoc(doc(db, "config", "objectifs")), getDocs(collection(db, "composants")), getDocs(collection(db, "envois")), getDocs(collection(db, "nomenclatures")), getDocs(collection(db, "mouvements_comp"))]);
+    ACH = ac.docs.map(d => ({ id: d.id, ...d.data() })); OBJ = { ...OBJ, ...(ob.exists() ? ob.data() : {}) };
+    COMP = {}; co.forEach(d => COMP[d.id] = { code: d.id, ...d.data() }); ENV = {}; en.forEach(d => ENV[d.id] = { id: d.id, ...d.data() });
+    NOM = {}; no.forEach(d => NOM[d.id] = d.data()); CONSO = mc.docs.map(d => d.data()); }
 }
 async function photos() { if (PH) return PH; PH = {}; (await getDocs(collection(db, "photos"))).forEach(d => PH[d.id] = d.data().data); return PH; }
 
@@ -153,11 +194,12 @@ async function afficher() {
   if (!MOI.role) return;
   let [, page = "", arg = ""] = (location.hash || "#/").split("/").map(decodeURIComponent); page = page.split("?")[0];
   const autorise = PAGES.filter(p => p[3].includes(MOI.role)).map(p => p[0]);
-  if (page === "vente") page = autorise.includes("ventes") ? "vente" : "";
-  if (page !== "vente" && !autorise.includes(page)) page = autorise[0];
-  menu(page === "vente" ? "ventes" : page); arreterCamera();
+  const parent = { vente: "ventes", produit: "produits" };
+  if (parent[page] && !autorise.includes(parent[page])) page = "";
+  if (!parent[page] && !autorise.includes(page)) page = autorise[0];
+  menu(parent[page] || page); arreterCamera();
   V.innerHTML = '<p class="charge">Chargement…</p>';
-  try { await ({ accueil: vAccueil, caisse: vCaisse, ventes: vVentes, vente: vVente, achats: vAchats, credits: vCredits, stock: vStock, produits: vProduits, depenses: vDepenses, associes: vAssocies, rapports: vRapports, reglages: vReglages })[page](arg); }
+  try { await ({ accueil: vAccueil, caisse: vCaisse, ventes: vVentes, vente: vVente, produit: vProduit, achats: vAchats, credits: vCredits, stock: vStock, produits: vProduits, depenses: vDepenses, associes: vAssocies, rapports: vRapports, reglages: vReglages })[page](arg); }
   catch (e) { console.error(e); V.innerHTML = `<div class="card"><b>Une erreur est survenue.</b><p class="muted">${esc(e.message || e)}</p></div>`; }
   window.scrollTo(0, 0);
 }
@@ -269,8 +311,8 @@ async function vAccueil(arg) {
   </div>
   <div class="grille g2" style="margin-bottom:16px">
     <div class="card"><div class="h">Ventes sur 12 mois <small>clair = vendu · foncé = encaissé</small></div>${gBarres(serie, { obj: OBJ.ca_mensuel })}</div>
-    <div class="card"><div class="h">Marge par produit <small>${moisDe(k)}</small></div>${mpL.length ? `<div class="scroll"><table><thead><tr><th>Produit</th><th class="d">Vendus</th><th class="d">Prix d'achat u.</th><th class="d">Revient u.</th><th class="d">Marge u.</th><th class="d">Marge totale</th></tr></thead><tbody>
-      ${mpL.map(([c, x]) => { const a = achatU(c), r = revient(c), pu = x.ca / x.q; return `<tr><td><b>${esc(x.nom)}</b></td><td class="d">${x.q}</td><td class="d">${a ? F(a.f) : "—"}</td><td class="d">${r !== null ? F(r) : "—"}</td><td class="d">${r !== null ? `<b class="${pu - r < 0 ? "neg" : "pos"}">${F(pu - r)}</b>` : "—"}</td><td class="d"><b>${x.sans ? "?" : F(x.m)}</b></td></tr>`; }).join("")}</tbody></table></div>` : '<p class="muted">Aucune vente sur ce mois.</p>'}</div>
+    <div class="card"><div class="h">Marge par produit <small>${moisDe(k)}</small></div>${mpL.length ? `<div class="scroll"><table><thead><tr><th>Produit</th><th class="d">Vendus</th><th class="d">Vente u.</th><th class="d">Revient u.</th><th class="d">Marge u.</th><th class="d">Marge totale</th></tr></thead><tbody>
+      ${mpL.map(([c, x]) => { const r = revient(c), pu = x.ca / x.q; return `<tr class="clic" data-href="#/produit/${esc(c)}"><td><b>${esc(x.nom)}</b></td><td class="d">${x.q}</td><td class="d">${F(pu)}</td><td class="d">${r !== null ? F(r) : "—"}</td><td class="d">${r !== null ? `<b class="${pu - r < 0 ? "neg" : "pos"}">${F(pu - r)}</b>` : "—"}</td><td class="d"><b>${x.sans ? "?" : F(x.m)}</b></td></tr>`; }).join("")}</tbody></table></div>` : '<p class="muted">Aucune vente sur ce mois.</p>'}</div>
   </div>
   <div class="grille g3">
     <div class="card"><div class="h">Apports, dépenses et trésorerie <small>cumul</small></div>${gCourbes([{ nom: "Apports", coul: "#2563EB", v: cumA }, { nom: "Dépenses", coul: "#B4441C", v: cumD }, { nom: "Trésorerie", coul: "#1E7A46", v: cumT }], mois.map(moisCourt))}</div>
@@ -280,72 +322,6 @@ async function vAccueil(arg) {
   </div>`;
   if (matchMedia("(max-width:1100px)").matches) $("g1").style.gridTemplateColumns = "1fr";
   $("selM").onchange = e => go("#/accueil/" + e.target.value);
-}
-
-// =====================================================================  ACHATS (prix unitaires, historique)
-let fA = { code: "", mois: "" };
-async function vAchats() {
-  const t = CFG.taux, rows = [...ACH].sort((a, b) => b.date.localeCompare(a.date));
-  const codes = [...new Set(ACH.map(a => a.code))].sort((a, b) => (P[a]?.ordre ?? 99) - (P[b]?.ordre ?? 99));
-  const moisL = [...new Set(ACH.map(a => cleMois(a.date)))].sort();
-  const totM = m => ACH.filter(a => cleMois(a.date) === m && a.qte > 0).reduce((s, a) => s + a.cout_u * a.qte, 0);
-  const nom = c => P[c]?.nom || ACH.find(a => a.code === c)?.nom || c;
-  const manquantes = ACH.filter(a => !(a.qte > 0)).length;
-  V.innerHTML = entete("Achats et prix unitaires", "Chaque achat avec sa quantité : le prix d'achat unitaire de chaque produit est la moyenne pondérée par les quantités (livraison incluse). C'est ce prix qui sert au calcul des marges.",
-    `<button class="ghost" id="bX">${I("dl")} Excel</button><button class="vif" id="bN">${I("plus")} Nouvel achat</button>`) +
-  (manquantes ? `<div class="alerte info" style="margin:0 0 16px">${I("alerte")}<div><b>${manquantes} achats importés de votre Excel n'ont pas de quantité</b> : votre fichier donnait le prix de chaque mois, mais seulement le total commandé par produit. Leur prix compte en moyenne simple, comme dans l'Excel. Complétez les quantités dans le tableau ci-dessous (cases jaunes) : le prix devient automatiquement une vraie moyenne pondérée.</div></div>` : "") +
-  `<div class="card" style="margin-bottom:16px"><div class="h">Prix d'achat unitaire par produit et par mois <small>en francs CFA, livraison incluse · cliquez sur un produit pour sa courbe</small></div>
-    <div class="scroll"><table><thead><tr><th>Produit</th>${moisL.map(m => `<th class="d">${moisCourt(m)}</th>`).join("")}<th class="d">Prix retenu</th><th class="d">Min / max</th><th>Évolution</th></tr></thead><tbody>
-    ${codes.map(c => { const a = achatU(c), L = ACH.filter(x => x.code === c).sort((x, y) => x.date.localeCompare(y.date)), pts = L.map(x => x.cout_u), mx = Math.max(...pts), mn = Math.min(...pts);
-      const spark = pts.length > 1 ? `<svg viewBox="0 0 90 26" width="90" height="26"><polyline fill="none" stroke="${pts[pts.length - 1] > pts[0] ? "#B4441C" : "#1E7A46"}" stroke-width="2" points="${pts.map((v, i) => (i * 88 / (pts.length - 1) + 1) + "," + (24 - (v - mn) / ((mx - mn) || 1) * 22)).join(" ")}"/></svg>` : "";
-      return `<tr><td><button class="lien" data-c="${esc(c)}">${esc(nom(c))}</button></td>${moisL.map(m => { const xs = L.filter(x => cleMois(x.date) === m); return `<td class="d">${xs.map(x => `<div title="${x.qte > 0 ? x.qte + " unités" : "quantité inconnue"}">${F(x.cout_u)}${x.qte > 0 ? `<span class="muted"> ×${x.qte}</span>` : `<input class="qx" data-id="${esc(x.id)}" inputmode="numeric" placeholder="qté" style="width:58px;min-height:28px;padding:2px 6px;font-size:12px;margin-left:4px;background:#FBF2D5;border-color:#E2C46A">`}</div>`).join("")}</td>`; }).join("")}
-        <td class="d"><b>${a ? F(a.f) : "—"}</b><br><span class="muted" style="font-size:11px">${a ? (a.mode === "pondere" ? "pondéré · " + a.qte + " u." : a.mode === "simple" ? "moyenne simple" : "manuel") : ""}</span></td><td class="d muted">${a && a.min !== undefined ? F(a.min) + " / " + F(a.max) : ""}</td><td>${spark}</td></tr>`; }).join("")}
-    </tbody></table></div>${manquantes ? `<p style="text-align:right;margin:12px 0 0"><button class="vif" id="bQ">${I("ok")} Enregistrer les quantités</button></p>` : ""}</div>
-  <div class="grille g2"><div class="card"><div class="h">Montant acheté par mois <small>achats avec quantité</small></div>${gBarres(moisL.slice(-12).map(m => ({ l: moisCourt(m), v: Math.round(totM(m)) })))}</div>
-    <div class="card"><div class="h">Derniers achats</div><div class="scroll" style="max-height:300px;overflow-y:auto"><table><tbody>${rows.slice(0, 40).map(a => `<tr><td>${dateFr(a.date)}</td><td><b>${esc(nom(a.code))}</b><br><span class="muted">${esc(a.fournisseur || a.site || (a.source === "import" ? "Excel" : ""))}</span></td><td class="d">${a.qte > 0 ? a.qte + " ×" : "?"} ${F(a.cout_u)}</td><td class="d"><b>${a.qte > 0 ? F(a.qte * a.cout_u) : ""}</b></td><td><button class="ghost petit" data-e="${esc(a.id)}">Modifier</button></td></tr>`).join("")}</tbody></table></div></div></div>`;
-  V.querySelectorAll("[data-c]").forEach(b => b.onclick = () => { const c = b.dataset.c, L = ACH.filter(x => x.code === c).sort((x, y) => x.date.localeCompare(y.date)), a = achatU(c);
-    fenetre(`<h2>${esc(nom(c))}</h2><p class="muted" style="margin:0 0 12px">Prix retenu : <b>${a ? F(a.f) : "—"}</b> (${a ? MODE_ACHAT[a.mode] : ""})${P[c]?.prix_vente ? ` · prix de vente ${F(P[c].prix_vente)}` : ""}</p>
-      ${gCourbes([{ nom: "Prix d'achat unitaire (F)", coul: "#1E7A46", v: L.map(x => Math.round(x.cout_u)) }, ...(P[c]?.prix_vente && revient(c) !== null ? [{ nom: "Prix de revient actuel (avec cellules)", coul: "#E2C46A", v: L.map(() => revient(c)) }] : [])], L.map(x => moisCourt(cleMois(x.date))))}
-      <div class="pied"><button data-fermer>Fermer</button></div>`); });
-  V.querySelectorAll("[data-e]").forEach(b => b.onclick = () => formAchat(ACH.find(a => a.id === b.dataset.e)));
-  if ($("bQ")) $("bQ").onclick = async () => { const xs = [...V.querySelectorAll(".qx")].filter(x => num(x.value) > 0); if (!xs.length) return toast("Saisissez au moins une quantité.", 1);
-    const b = writeBatch(db); for (const x of xs) { b.update(doc(db, "achats", x.dataset.id), { qte: num(x.value) }); ACH.find(a => a.id === x.dataset.id).qte = num(x.value); } await b.commit(); toast(xs.length + " quantité(s) enregistrée(s)."); afficher(); };
-  $("bN").onclick = () => formAchat();
-  $("bX").onclick = () => classeur("GreenBridge_achats", [["Achats", [["Date", "Code", "Produit", "Quantité", "Prix unitaire", "Devise", "Frais / unité (F)", "Coût unitaire (F)", "Total (F)", "Fournisseur", "Site", "Payé par"], ...rows.map(a => [a.date, a.code, nom(a.code), a.qte || "", a.pu, a.devise, a.frais_u || 0, Math.round(a.cout_u), a.qte > 0 ? Math.round(a.qte * a.cout_u) : "", a.fournisseur || "", a.site || "", a.payeur || ""])]],
-    ["Prix retenus", [["Code", "Produit", "Prix d'achat unitaire (F)", "Méthode", "Quantité prise en compte", "Prix de revient (F)", "Prix de vente (F)"], ...codes.map(c => { const a = achatU(c); return [c, nom(c), a ? Math.round(a.f) : "", a ? MODE_ACHAT[a.mode] : "", a?.qte || "", revient(c) ?? "", P[c]?.prix_vente || ""]; })]]]);
-}
-function formAchat(a) {
-  const e = !!a, prods = tri(P), t = CFG.taux;
-  const ligne = (x = {}) => `<div class="champs lA" style="grid-template-columns:2fr 1fr 1fr;align-items:end;padding:10px;border:1px dashed var(--line);border-radius:12px"><label>Produit<select name="code">${prods.map(p => `<option value="${esc(p.code)}" ${x.code === p.code ? "selected" : ""}>${esc(p.nom)}</option>`).join("")}</select></label>
-    <label>Quantité<input name="qte" inputmode="numeric" value="${esc(x.qte ?? "")}" required></label><label>Prix unitaire<input name="pu" inputmode="decimal" value="${esc(x.pu ?? "")}" required></label></div>`;
-  const d = fenetre(`<h2>${e ? "Modifier l'achat" : "Nouvel achat"}</h2><p class="muted" style="margin:0 0 14px">Une commande peut contenir plusieurs produits : la livraison est répartie entre eux selon leur valeur.</p>
-  <form id="fA"><div class="champs"><label>Date<input name="date" type="date" value="${esc(a?.date || aujourdhui())}" required></label>
-    <label>Devise des prix<select name="devise"><option value="EUR" ${(a?.devise || "EUR") === "EUR" ? "selected" : ""}>€ (converti à ${nf(t, 3)})</option><option ${a?.devise === "FCFA" ? "selected" : ""}>FCFA</option></select></label>
-    <label>Fournisseur<input name="fournisseur" value="${esc(a?.fournisseur || "")}" placeholder="Boutique, vendeur…"></label><label>Site<input name="site" value="${esc(a?.site || "Aliexpress")}"></label>
-    <label>Payé par<input name="payeur" list="la" value="${esc(a?.payeur || MOI.nom)}"><datalist id="la">${[...CFG.associes, "Caisse société"].map(x => `<option value="${esc(x)}">`).join("")}</datalist></label>
-    ${e ? "" : `<label>Livraison / douane totale (même devise)<input name="frais" inputmode="decimal" value="0"></label>`}</div>
-  <div id="lignes" style="display:grid;gap:8px;margin-top:14px">${ligne(a || {})}</div>
-  ${e ? "" : `<p><button type="button" class="ghost petit" id="bL">${I("plus")} Ajouter un produit</button></p><label class="case"><input type="checkbox" name="dep" checked> Enregistrer aussi le total dans les dépenses</label>`}
-  <p id="res" class="muted"></p>
-  <div class="pied">${e ? `<button type="button" class="danger" id="bDel">${I("poubelle")} Supprimer</button>` : ""}<button type="button" class="ghost" data-fermer>Annuler</button><button class="vif">Enregistrer</button></div></form>`);
-  const f = d.querySelector("#fA");
-  const calc = () => { const dv = f.devise.value, k = dv === "EUR" ? t : 1, L = [...f.querySelectorAll(".lA")].map(x => ({ code: x.querySelector("[name=code]").value, qte: num(x.querySelector("[name=qte]").value) || 0, pu: num(x.querySelector("[name=pu]").value) || 0 }));
-    const val = L.reduce((s, l) => s + l.qte * l.pu, 0), fr = e ? 0 : num(f.frais.value) || 0;
-    L.forEach(l => { l.frais_u = val && l.qte ? fr * k * (l.pu * l.qte / val) / l.qte : 0; l.cout_u = l.pu * k + l.frais_u; });
-    $("res").innerHTML = L.filter(l => l.qte).map(l => `${esc(P[l.code]?.nom || l.code)} : <b>${F(l.cout_u)}</b> l'unité${l.frais_u ? ` (dont ${F(l.frais_u)} de livraison)` : ""}`).join(" · ") + (val ? ` · Total <b>${F((val + fr) * k)}</b>` : ""); return { L, total: (val + fr) * k }; };
-  f.addEventListener("input", calc); calc();
-  if (!e) $("bL").onclick = () => { $("lignes").insertAdjacentHTML("beforeend", ligne()); calc(); };
-  if (e) d.querySelector("#bDel").onclick = async () => { if (!confirm("Supprimer cet achat ?")) return; await deleteDoc(doc(db, "achats", a.id)); ACH = ACH.filter(x => x.id !== a.id); fermer(); toast("Achat supprimé."); afficher(); };
-  f.addEventListener("submit", async ev => {
-    ev.preventDefault(); const { L, total } = calc(), fd = Object.fromEntries(new FormData(f)); if (L.some(l => !l.qte || !l.pu)) return toast("Quantité et prix unitaire obligatoires.", 1);
-    const g = e ? a.groupe || a.id : nouvelId("CMD-"), b = writeBatch(db), now = new Date().toISOString();
-    L.forEach((l, i) => { const id = e ? a.id : g + "-" + i, o = { date: fd.date, code: l.code, nom: P[l.code]?.nom || l.code, qte: l.qte, pu: l.pu, devise: fd.devise, taux: t, frais_u: e ? (a.frais_u || 0) : l.frais_u, cout_u: e ? l.pu * (fd.devise === "EUR" ? t : 1) + (a.frais_u || 0) : l.cout_u,
-      fournisseur: fd.fournisseur.trim(), site: fd.site.trim(), payeur: fd.payeur.trim(), groupe: g, saisi_par: MOI.nom, saisi_le: now, source: e ? (a.source || "saisie") : "saisie" };
-      b.set(doc(db, "achats", id), o); ACH = ACH.filter(x => x.id !== id).concat([{ id, ...o }]); });
-    if (!e && fd.dep) b.set(doc(db, "depenses", "DEP-" + g), { date: fd.date, categorie: P[L[0].code]?.categorie?.startsWith("Batterie") ? "Batterie LIFEPO4" : "Powerbank TELEPHONE", libelle: "Achat : " + L.map(l => l.qte + " × " + (P[l.code]?.nom || l.code)).join(", "),
-      personne: fd.payeur.trim(), montant: Math.round(total), montant_eur: fd.devise === "EUR" ? Math.round(total / t * 100) / 100 : null, site: fd.site.trim(), pays: "", achat: g, saisi_par: MOI.nom, saisi_le: now });
-    await b.commit(); fermer(); toast("Achat enregistré : prix unitaires mis à jour."); afficher();
-  });
 }
 
 // =====================================================================  CAISSE
@@ -619,21 +595,6 @@ async function vStock() {
   $("bEnt").onclick = () => formStock("entree"); $("bTr").onclick = () => formStock("transfert"); $("bInv").onclick = () => formStock("inventaire");
 }
 
-// =====================================================================  PRODUITS ET PRIX (associes)
-async function vProduits() {
-  const ph = await photos(), prods = tri(P);
-  const atelierCodes = prods.filter(p => p.format).map(p => p.code);
-  V.innerHTML = entete("Produits et marges", `Prix de revient = prix d'achat unitaire (moyenne pondérée de vos achats, page Achats) + cellules × leur coût + autres frais. Prix conseillé = même formule que votre Excel, avec la marge cible.`, `<button class="vif" id="bN">${I("plus")} Nouveau produit</button>`) +
-  `<div class="card"><div class="scroll"><table><thead><tr><th></th><th>Produit</th><th class="d">Prix d'achat u.</th><th class="d">Cellules</th><th class="d">Prix de revient</th><th class="d">Prix conseillé</th><th class="d">Prix de vente</th><th class="d">Marge</th><th class="d">Stock</th></tr></thead><tbody>
-  ${prods.map(p => { const r = revient(p.code), c = conseille(p.code), m = r && p.prix_vente ? (p.prix_vente - r) : null;
-    return `<tr class="clic" data-p="${esc(p.code)}"><td><div class="photo-prod" style="width:44px;height:44px;border-radius:10px;background-image:${ph[p.code] ? `url('${esc(ph[p.code])}')` : "none"}"></div></td>
-    <td><b>${esc(p.nom)}</b><br><span class="muted">${esc(p.code)} · ${esc(p.categorie || "")}${p.lien_atelier ? " · atelier " + esc(p.lien_atelier) : ""}${p.en_vente === false ? " · hors vente" : ""}</span></td>
-    <td class="d">${(a => a ? `${F(a.f)}<br><span class="muted" style="font-size:11px">${a.mode === "pondere" ? "pondéré" : a.mode === "simple" ? "moy. simple" : "manuel"}</span>` : "—")(achatU(p.code))}</td><td class="d">${C[p.code]?.nb_cellules || "—"}</td><td class="d">${r ? F(r) : "—"}</td><td class="d muted">${c ? F(c) : "—"}</td>
-    <td class="d"><b>${p.prix_vente ? F(p.prix_vente) : "—"}</b></td><td class="d">${m !== null ? `<b class="${m < 0 ? "neg" : "pos"}">${nf(m / r * 100)} %</b><br><span class="muted">${F(m)}</span>` : "—"}</td><td class="d">${stockDe(p.code)}</td></tr>`; }).join("")}
-  </tbody></table></div><p class="muted" style="margin:12px 0 0">Marge = (prix de vente − prix de revient) ÷ prix de revient, comme la colonne « Marge brut » de votre fichier. Cliquez sur un produit pour le modifier.</p></div>`;
-  $("bN").onclick = () => formProduit(null, null, atelierCodes);
-  V.querySelectorAll("[data-p]").forEach(x => x.onclick = () => formProduit(P[x.dataset.p], ph[x.dataset.p], atelierCodes));
-}
 async function reduirePhoto(fichier) {
   const img = await createImageBitmap(fichier);
   for (const hmax of [700, 560, 440]) { const k = Math.min(1, hmax / img.height), c = document.createElement("canvas"); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
@@ -641,9 +602,278 @@ async function reduirePhoto(fichier) {
     if (url.length < 900000) return url; const jpg = c.toDataURL("image/jpeg", .85); if (jpg.length < 900000) return jpg; }
   throw new Error("photo trop lourde");
 }
+// =====================================================================  ACHATS : commandes, envois et transport, composants, prix unitaires
+let ongletA = "commandes";
+const STAT_ENV = { preparation: ["En préparation", "gris"], transit: ["En transit", "or"], arrive: ["Arrivé", ""] };
+const groupes = () => { const g = {}; for (const a of ACH) (g[a.groupe || a.id] ||= []).push(a); return Object.entries(g).map(([id, L]) => ({ id, L, date: L[0].date, fournisseur: L[0].fournisseur || L[0].site || "", envoi: L.find(x => x.envoi)?.envoi || "" })).sort((a, b) => b.date.localeCompare(a.date)); };
+async function persisterCouts(ids) {       // garde cout_u à jour dans la base (utilisé par l'e-mail mensuel)
+  const L = ACH.filter(a => ids.includes(a.id)); for (let i = 0; i < L.length; i += 400) { const b = writeBatch(db); for (const a of L.slice(i, i + 400)) { a.cout_u = Math.round(coutRendu(a) * 100) / 100; b.update(doc(db, "achats", a.id), { cout_u: a.cout_u }); } await b.commit(); }
+}
+async function vAchats(arg) {
+  if (["commandes", "envois", "composants", "prix"].includes(arg)) ongletA = arg;
+  const tabs = [["commandes", "Commandes"], ["envois", "Envois et transport"], ["composants", "Composants et stock"], ["prix", "Prix unitaires"]];
+  V.innerHTML = entete("Achats", "Commandes fournisseurs, transport réparti au poids, à la valeur ou à la quantité, et prix unitaires rendus Abidjan de chaque article.",
+    `<button class="ghost" id="bX">${I("dl")} Excel</button><button class="ghost" id="bNE">${I("transfert")} Nouvel envoi</button><button class="vif" id="bNC">${I("plus")} Nouvelle commande</button>`) +
+    `<div class="onglets">${tabs.map(([k, t]) => `<button data-o="${k}" class="${ongletA === k ? "on" : ""}">${t}</button>`).join("")}</div><div id="za"></div>`;
+  V.querySelectorAll("[data-o]").forEach(b => b.onclick = () => go("#/achats/" + b.dataset.o));
+  $("bNC").onclick = () => formCommande(); $("bNE").onclick = () => formEnvoi();
+  $("bX").onclick = exportAchats;
+  const Z = $("za");
+  if (ongletA === "commandes") {
+    const G = groupes(), tot = g => g.L.reduce((s, a) => s + (a.qte > 0 ? a.qte * coutRendu(a) : 0), 0), mx = g => g.L.reduce((s, a) => s + (a.qte > 0 ? a.qte * enF(a.pu ?? a.cout_u, a.pu !== undefined && a.pu !== null ? a.devise : "FCFA", a.taux) : 0), 0);
+    const mois = []; for (let m = cleMois(aujourdhui()), i = 0; i < 12; i++, m = moisPrecedent(m)) mois.unshift(m);
+    Z.innerHTML = `<div class="grille g2" style="margin-bottom:16px"><div class="card"><div class="h">Achats par mois <small>coût rendu, transport compris</small></div>${gBarres(mois.map(m => ({ l: moisCourt(m), v: Math.round(G.filter(g => cleMois(g.date) === m).reduce((s, g) => s + tot(g), 0)) })))}</div>
+      <div class="card"><div class="h">Où part l'argent des achats</div>${gDonut((() => { const o = {}; for (const a of ACH) if (a.qte > 0) { const k = typeA(a) === "composant" ? (COMP[a.code]?.categorie || "Composants") : "Produits / kits"; o[k] = (o[k] || 0) + a.qte * coutRendu(a); } return Object.entries(o).sort((a, b) => b[1] - a[1]); })())}</div></div>
+      <div class="card"><div class="scroll"><table><thead><tr><th>Date</th><th>Fournisseur</th><th>Articles</th><th>Envoi</th><th class="d">Marchandise</th><th class="d">Transport et frais</th><th class="d">Coût rendu</th><th></th></tr></thead><tbody>
+      ${G.map(g => { const t = tot(g), m = mx(g), e = ENV[g.envoi]; return `<tr><td>${dateFr(g.date)}</td><td><b>${esc(g.fournisseur || "—")}</b>${g.L[0].source === "import" ? '<br><span class="muted">Excel</span>' : ""}</td>
+        <td style="white-space:normal;min-width:220px">${g.L.map(a => `${a.qte > 0 ? a.qte + " × " : '<span class="puce or">qté ?</span> '}${esc(nomArticle(typeA(a), a.code))}`).join("<br>")}</td>
+        <td>${e ? `<span class="puce ${STAT_ENV[e.statut]?.[1] || ""}">${esc(e.mode)} · ${STAT_ENV[e.statut]?.[0] || ""}</span><br><span class="muted">${esc(e.ref || "")}</span>` : '<span class="muted">—</span>'}</td>
+        <td class="d">${m ? F(m) : "—"}</td><td class="d">${t && m ? F(t - m) : "—"}</td><td class="d"><b>${t ? F(t) : "—"}</b></td><td><button class="ghost petit" data-g="${esc(g.id)}">Ouvrir</button></td></tr>`; }).join("") || `<tr><td class="muted" colspan="8">Aucune commande.</td></tr>`}</tbody></table></div></div>`;
+    Z.querySelectorAll("[data-g]").forEach(b => b.onclick = () => formCommande(b.dataset.g));
+  }
+  if (ongletA === "envois") {
+    const E = Object.values(ENV).sort((a, b) => (b.depart || "").localeCompare(a.depart || ""));
+    Z.innerHTML = `<div class="alerte info" style="margin:0 0 16px">${I("transfert")}<div>Un <b>envoi</b> regroupe ce qui voyage ensemble (avion, bateau…). Ses frais (fret, douane, transit, assurance, transport local) sont répartis sur chaque article <b>au poids</b>, <b>à la valeur</b> ou <b>à la quantité</b>, puis ajoutés à son prix unitaire rendu Abidjan.</div></div>
+      ${E.length ? `<div class="grille g3">${E.map(e => { const L = ACH.filter(a => a.envoi === e.id), kg = L.reduce((s, a) => s + (a.qte || 0) * poidsLigne(a), 0) / 1000, fr = fraisEnvoi(e);
+        return `<div class="card lot" data-e="${esc(e.id)}"><div class="haut"><div><div class="code">${esc(e.ref || e.id)}</div><h3 style="margin-top:6px">${esc(e.mode)}${e.transporteur ? " · " + esc(e.transporteur) : ""}</h3></div><span class="puce ${STAT_ENV[e.statut]?.[1] || ""}">${STAT_ENV[e.statut]?.[0] || ""}</span></div>
+          <div class="infos"><span>Départ <b>${dateFr(e.depart)}</b></span><span>Arrivée <b>${dateFr(e.arrivee)}</b></span><span><b>${L.length}</b> ligne${L.length > 1 ? "s" : ""}</span><span><b>${nf(kg, 1)}</b> kg</span><span>Réparti <b>${BASES[e.base] || ""}</b></span></div>
+          <div class="analyse" style="margin:0"><div><b>${F(fr)}</b><span>Frais totaux</span></div><div><b>${kg ? F(fr / kg) : "—"}</b><span>par kg</span></div></div></div>`; }).join("")}</div>`
+      : `<div class="card">${vide("transfert", "Aucun envoi", "Créez un envoi pour chaque colis ou conteneur : ses frais seront répartis sur les articles transportés.")}</div>`}`;
+    Z.querySelectorAll("[data-e]").forEach(b => b.onclick = () => formEnvoi(ENV[b.dataset.e]));
+  }
+  if (ongletA === "composants") {
+    const util = c => Object.entries(NOM).filter(([, n]) => (n.lignes || []).some(l => l.comp === c)).map(([p]) => P[p]?.nom || p);
+    Z.innerHTML = `<div class="actions" style="margin-bottom:14px"><button class="vif" id="bNK">${I("plus")} Nouveau composant</button></div>` +
+      CATS_COMP.map(cat => { const L = Object.values(COMP).filter(x => (x.categorie || "Autre") === cat).sort((a, b) => a.code.localeCompare(b.code)); if (!L.length) return "";
+        return `<div class="card" style="margin-bottom:16px"><div class="h">${esc(cat)} <small>${L.length} article${L.length > 1 ? "s" : ""}</small></div><div class="scroll"><table><thead><tr><th>Réf.</th><th>Composant</th><th>Unité</th><th class="d">Poids</th><th class="d">Prix unitaire retenu</th><th class="d">Stock</th><th>Utilisé dans</th></tr></thead><tbody>
+        ${L.map(x => { const p = prixArticle("composant", x.code), s = stockComp(x.code), u = util(x.code); return `<tr class="clic" data-k="${esc(x.code)}"><td class="muted" style="font-family:ui-monospace,monospace">${esc(x.code)}</td><td><b>${esc(x.nom)}</b></td><td>${esc(x.unite || "pièce")}</td><td class="d">${x.poids_g ? nf(x.poids_g) + " g" : "—"}</td>
+          <td class="d">${p ? `<b>${F(p.f)}</b><br><span class="muted" style="font-size:11px">${p.mode === "pondere" ? "pondéré · " + p.n + " achat" + (p.n > 1 ? "s" : "") : p.mode === "simple" ? "moyenne simple" : "prix de référence"}</span>` : '<span class="puce or">à renseigner</span>'}</td>
+          <td class="d"><b class="${x.seuil && s.stock <= x.seuil ? "neg" : ""}">${nf(s.stock)}</b>${s.enRoute ? `<br><span class="muted">+${nf(s.enRoute)} en route</span>` : ""}</td><td style="white-space:normal;max-width:240px" class="muted">${esc(u.join(", ")) || "—"}</td></tr>`; }).join("")}</tbody></table></div></div>`; }).join("");
+    $("bNK").onclick = () => formComposant();
+    Z.querySelectorAll("[data-k]").forEach(x => x.onclick = () => formComposant(COMP[x.dataset.k]));
+  }
+  if (ongletA === "prix") {
+    const arts = [...new Set(ACH.map(a => typeA(a) + "|" + a.code))].sort((a, b) => a.localeCompare(b)), moisL = [...new Set(ACH.map(a => cleMois(a.date)))].sort(), manq = ACH.filter(a => !(a.qte > 0)).length;
+    Z.innerHTML = (manq ? `<div class="alerte info" style="margin:0 0 16px">${I("alerte")}<div><b>${manq} lignes d'achat sans quantité</b> (import de votre Excel, qui donnait les prix mois par mois mais seulement le total commandé). Tant qu'elles sont vides, le prix compte en moyenne simple. Remplissez les cases jaunes puis enregistrez : le prix devient une vraie moyenne pondérée.</div></div>` : "") +
+      `<div class="card"><div class="h">Prix unitaire rendu Abidjan, par mois <small>F CFA · transport inclus · cliquez sur un article pour sa courbe</small></div><div class="scroll"><table><thead><tr><th>Article</th>${moisL.map(m => `<th class="d">${moisCourt(m)}</th>`).join("")}<th class="d">Prix retenu</th><th>Tendance</th></tr></thead><tbody>
+      ${arts.map(k => { const [t, c] = k.split("|"), p = prixArticle(t, c), L = ACH.filter(a => a.code === c && typeA(a) === t).sort((a, b) => a.date.localeCompare(b.date)), pts = L.map(coutRendu), mx = Math.max(...pts), mn = Math.min(...pts);
+        const sp = pts.length > 1 ? `<svg viewBox="0 0 90 26" width="90" height="26"><polyline fill="none" stroke="${pts[pts.length - 1] > pts[0] ? "#B4441C" : "#1E7A46"}" stroke-width="2" points="${pts.map((v, i) => (i * 88 / (pts.length - 1) + 1) + "," + (24 - (v - mn) / ((mx - mn) || 1) * 22)).join(" ")}"/></svg>` : "";
+        return `<tr><td><button class="lien" data-h="${esc(k)}">${esc(nomArticle(t, c))}</button><br><span class="muted" style="font-size:11px">${t === "composant" ? "composant" : "produit / kit"}</span></td>${moisL.map(m => `<td class="d">${L.filter(a => cleMois(a.date) === m).map(a => `<div>${F(coutRendu(a))}${a.qte > 0 ? `<span class="muted"> ×${a.qte}</span>` : `<input class="qx" data-id="${esc(a.id)}" inputmode="numeric" placeholder="qté" style="width:58px;min-height:28px;padding:2px 6px;font-size:12px;margin-left:4px;background:#FBF2D5;border-color:#E2C46A">`}</div>`).join("")}</td>`).join("")}
+          <td class="d"><b>${p ? F(p.f) : "—"}</b><br><span class="muted" style="font-size:11px">${p ? (p.mode === "pondere" ? "pondéré · " + p.qte + " u." : p.mode === "simple" ? "moy. simple" : "référence") : ""}</span></td><td>${sp}</td></tr>`; }).join("")}</tbody></table></div>
+      ${manq ? `<p style="text-align:right;margin:12px 0 0"><button class="vif" id="bQ">${I("ok")} Enregistrer les quantités</button></p>` : ""}</div>`;
+    Z.querySelectorAll("[data-h]").forEach(b => b.onclick = () => { const [t, c] = b.dataset.h.split("|"), p = prixArticle(t, c), L = (p?.lignes || []);
+      fenetre(`<h2>${esc(nomArticle(t, c))}</h2><p class="muted" style="margin:0 0 12px">Prix retenu <b>${p ? F(p.f) : "—"}</b> · ${p ? MODE_ACHAT[p.mode] : ""}${p?.min !== undefined ? ` · min ${F(p.min)} · max ${F(p.max)}` : ""}</p>
+        ${L.length > 1 ? gCourbes([{ nom: "Coût rendu unitaire", coul: "#1E7A46", v: L.map(a => Math.round(a.cu)) }], L.map(a => moisCourt(cleMois(a.date)))) : ""}
+        <div class="scroll" style="margin-top:12px"><table><thead><tr><th>Date</th><th>Fournisseur</th><th class="d">Qté</th><th class="d">Prix</th><th class="d">Transport / u.</th><th class="d">Coût rendu</th></tr></thead><tbody>${L.map(a => `<tr><td>${dateFr(a.date)}</td><td>${esc(a.fournisseur || a.site || "")}</td><td class="d">${a.qte || "?"}</td><td class="d">${a.pu !== undefined && a.pu !== null ? (a.devise === "EUR" ? nf(a.pu, 2) + " €" : F(a.pu)) : "—"}</td><td class="d">${F(partTransport(a) + (+a.frais_u || 0))}</td><td class="d"><b>${F(a.cu)}</b></td></tr>`).join("")}</tbody></table></div>
+        <div class="pied"><button data-fermer>Fermer</button></div>`); });
+    if ($("bQ")) $("bQ").onclick = async () => { const xs = [...Z.querySelectorAll(".qx")].filter(x => num(x.value) > 0); if (!xs.length) return toast("Saisissez au moins une quantité.", 1);
+      const b = writeBatch(db); for (const x of xs) { b.update(doc(db, "achats", x.dataset.id), { qte: num(x.value) }); ACH.find(a => a.id === x.dataset.id).qte = num(x.value); } await b.commit();
+      await persisterCouts(ACH.filter(a => a.envoi && xs.some(x => ACH.find(y => y.id === x.dataset.id).envoi === a.envoi)).map(a => a.id)); toast(xs.length + " quantité(s) enregistrée(s)."); afficher(); };
+  }
+}
+function exportAchats() {
+  const G = groupes(); classeur("GreenBridge_achats_" + aujourdhui(), [
+    ["Lignes d'achat", [["Date", "Commande", "Type", "Réf.", "Article", "Quantité", "Prix unitaire", "Devise", "Poids unitaire (g)", "Frais locaux / u. (F)", "Transport / u. (F)", "Coût rendu u. (F)", "Total rendu (F)", "Fournisseur", "Envoi", "Payé par"],
+      ...G.flatMap(g => g.L.map(a => [a.date, g.id, typeA(a), a.code, nomArticle(typeA(a), a.code), a.qte || "", a.pu ?? "", a.devise || "", poidsLigne(a) || "", Math.round(+a.frais_u || 0), Math.round(partTransport(a)), Math.round(coutRendu(a)), a.qte > 0 ? Math.round(a.qte * coutRendu(a)) : "", a.fournisseur || "", ENV[a.envoi]?.ref || "", a.payeur || ""]))]],
+    ["Envois", [["Réf.", "Mode", "Transporteur", "Départ", "Arrivée", "Statut", "Répartition", "Poids (kg)", "Frais totaux (F)", "Coût / kg (F)", ...FRAIS_ENVOI], ...Object.values(ENV).map(e => { const kg = ACH.filter(a => a.envoi === e.id).reduce((s, a) => s + (a.qte || 0) * poidsLigne(a), 0) / 1000;
+      return [e.ref || e.id, e.mode, e.transporteur || "", e.depart || "", e.arrivee || "", STAT_ENV[e.statut]?.[0] || "", BASES[e.base] || "", +kg.toFixed(2), Math.round(fraisEnvoi(e)), kg ? Math.round(fraisEnvoi(e) / kg) : "", ...FRAIS_ENVOI.map(n => Math.round((e.frais || []).filter(f => f.libelle === n).reduce((s, f) => s + enF(f.montant, f.devise), 0)))]; })]],
+    ["Prix retenus", [["Type", "Réf.", "Article", "Prix unitaire retenu (F)", "Méthode", "Quantité prise en compte", "Min", "Max"], ...[...new Set(ACH.map(a => typeA(a) + "|" + a.code)), ...Object.keys(COMP).map(c => "composant|" + c)].filter((v, i, s) => s.indexOf(v) === i).map(k => { const [t, c] = k.split("|"), p = prixArticle(t, c); return [t, c, nomArticle(t, c), p ? Math.round(p.f) : "", p ? MODE_ACHAT[p.mode] : "", p?.qte || "", p?.min !== undefined ? Math.round(p.min) : "", p?.max !== undefined ? Math.round(p.max) : ""]; })]],
+    ["Composants", [["Réf.", "Composant", "Catégorie", "Unité", "Poids (g)", "Prix de référence (F)", "Stock", "En route", "Seuil"], ...Object.values(COMP).map(x => { const s = stockComp(x.code); return [x.code, x.nom, x.categorie, x.unite, x.poids_g || "", x.prix_ref || "", s.stock, s.enRoute, x.seuil || ""]; })]]]);
+}
+
+function formCommande(gid) {
+  const L0 = gid ? ACH.filter(a => (a.groupe || a.id) === gid) : [], e = L0.length > 0, a0 = L0[0] || {}, t = taux();
+  const ligne = (x = {}) => { const sel = x.code ? typeA(x) + "|" + x.code : ""; return `<div class="champs lA" data-id="${esc(x.id || "")}" style="grid-template-columns:minmax(0,2.4fr) .8fr 1fr 1fr .8fr auto;align-items:end;padding:10px;border:1px solid var(--line);border-radius:12px;background:#FBFAF6">
+    <label>Article${selectArticle(sel)}</label><label>Quantité<input name="qte" inputmode="numeric" value="${esc(x.qte ?? "")}"></label>
+    <label>Prix<select name="mp"><option value="u">à l'unité</option><option value="lot">pour toute la ligne</option></select></label><label>Montant<input name="pu" inputmode="decimal" value="${esc(x.pu ?? (x.cout_u && !x.pu ? Math.round(x.cout_u) : ""))}"></label>
+    <label>Poids u. (g)<input name="poids" inputmode="numeric" value="${esc(x.poids_g || "")}" placeholder="auto"></label><button type="button" class="ghost petit" data-rm aria-label="Retirer">✕</button></div>`; };
+  const d = fenetre(`<h2>${e ? "Commande du " + dateFr(a0.date) : "Nouvelle commande fournisseur"}</h2><p class="muted" style="margin:0 0 14px">Achetez en gros : indiquez le prix à l'unité ou le prix total de la ligne. Les frais de port du fournisseur sont répartis à la valeur ; le transport international se règle dans l'<b>envoi</b>.</p>
+  <form id="fC"><div class="champs"><label>Date<input name="date" type="date" value="${esc(a0.date || aujourdhui())}" required></label>
+    <label>Fournisseur<input name="fournisseur" value="${esc(a0.fournisseur || "")}" placeholder="Nom de la boutique"></label><label>Site / pays<input name="site" value="${esc(a0.site || "Aliexpress")}"></label>
+    <label>Devise des prix<select name="devise"><option value="EUR" ${(a0.devise || "EUR") === "EUR" ? "selected" : ""}>€ (×${nf(t, 3)})</option><option value="FCFA" ${a0.devise === "FCFA" ? "selected" : ""}>F CFA</option><option value="USD" disabled>$ (bientôt)</option></select></label>
+    <label>Payé par<input name="payeur" list="la" value="${esc(a0.payeur || MOI.nom)}"><datalist id="la">${[...CFG.associes, "Caisse société"].map(x => `<option value="${esc(x)}">`).join("")}</datalist></label>
+    <label>Envoi (transport)<select name="envoi"><option value="">— aucun / déjà inclus</option>${Object.values(ENV).map(x => `<option value="${esc(x.id)}" ${a0.envoi === x.id ? "selected" : ""}>${esc(x.ref || x.id)} · ${esc(x.mode)}</option>`).join("")}</select></label>
+    <label>Frais de port fournisseur (même devise)<input name="frais" inputmode="decimal" value="${esc(e ? "0" : "0")}"><span class="aide">${e ? "Laissez 0 pour garder les frais déjà répartis" : "Réparti à la valeur entre les lignes"}</span></label></div>
+  <div id="lignes" style="display:grid;gap:8px;margin-top:14px">${(e ? L0 : [{}]).map(ligne).join("")}</div>
+  <p><button type="button" class="ghost petit" id="bL">${I("plus")} Ajouter un article</button></p>
+  ${e ? "" : `<label class="case"><input type="checkbox" name="dep" checked> Enregistrer aussi le montant dans les dépenses</label>`}
+  <div class="scroll"><table id="apc"></table></div>
+  <div class="pied">${e ? `<button type="button" class="danger" id="bDel">${I("poubelle")} Supprimer la commande</button>` : ""}<button type="button" class="ghost" data-fermer>Annuler</button><button class="vif">Enregistrer</button></div></form>`, false, true);
+  const f = d.querySelector("#fC");
+  const lire = () => [...f.querySelectorAll(".lA")].map(x => { const [type, code] = x.querySelector("[name=art]").value.split("|"), q = num(x.querySelector("[name=qte]").value) || 0, m = num(x.querySelector("[name=pu]").value) || 0, lot = x.querySelector("[name=mp]").value === "lot";
+    return { id: x.dataset.id, type, code, qte: q, pu: lot && q ? m / q : m, poids_g: num(x.querySelector("[name=poids]").value) || 0 }; }).filter(l => l.code);
+  const calc = () => { const L = lire(), dv = f.devise.value, val = L.reduce((s, l) => s + l.qte * l.pu, 0), fr = num(f.frais.value) || 0;
+    L.forEach(l => { const old = L0.find(x => x.id === l.id); l.frais_u = fr ? enF(fr * (l.qte * l.pu / (val || 1)), dv) / (l.qte || 1) : (old?.frais_u || 0); l.devise = dv; l.taux = t; l.envoi = f.envoi.value; l.cu = enF(l.pu, dv) + l.frais_u; });
+    $("apc").innerHTML = L.length ? `<thead><tr><th>Article</th><th class="d">Qté</th><th class="d">Prix u.</th><th class="d">Port / u.</th><th class="d">Coût u. hors envoi</th><th class="d">Total</th></tr></thead><tbody>${L.map(l => `<tr><td>${esc(nomArticle(l.type, l.code))}</td><td class="d">${l.qte || "?"}</td><td class="d">${F(enF(l.pu, dv))}</td><td class="d">${F(l.frais_u)}</td><td class="d"><b>${F(l.cu)}</b></td><td class="d">${F(l.cu * l.qte)}</td></tr>`).join("")}
+      <tr class="totaux"><td colspan="5">Total commande ${f.envoi.value ? "(+ part du transport de l'envoi)" : ""}</td><td class="d">${F(L.reduce((s, l) => s + l.cu * l.qte, 0))}</td></tr></tbody>` : ""; return L; };
+  f.addEventListener("input", calc); f.addEventListener("change", calc); calc();
+  $("bL").onclick = () => { $("lignes").insertAdjacentHTML("beforeend", ligne()); calc(); };
+  $("lignes").addEventListener("click", ev => { if (ev.target.closest("[data-rm]")) { ev.target.closest(".lA").remove(); calc(); } });
+  if (e) d.querySelector("#bDel").onclick = async () => { if (!confirm("Supprimer toute la commande ?")) return; const b = writeBatch(db); L0.forEach(a => b.delete(doc(db, "achats", a.id))); await b.commit(); ACH = ACH.filter(a => !L0.includes(a)); fermer(); toast("Commande supprimée."); afficher(); };
+  f.addEventListener("submit", async ev => {
+    ev.preventDefault(); const L = calc(), fd = Object.fromEntries(new FormData(f)); if (!L.length || L.some(l => !l.qte || !l.pu)) return toast("Chaque ligne doit avoir une quantité et un prix.", 1);
+    const g = gid || nouvelId("CMD-"), b = writeBatch(db), now = new Date().toISOString(), gardes = [];
+    L.forEach((l, i) => { const id = l.id || g + "-" + Date.now().toString(36) + i, o = { date: fd.date, type: l.type, code: l.code, nom: nomArticle(l.type, l.code), qte: l.qte, pu: Math.round(l.pu * 10000) / 10000, devise: l.devise, taux: t, frais_u: l.frais_u, poids_g: l.poids_g || null,
+      envoi: fd.envoi || null, fournisseur: fd.fournisseur.trim(), site: fd.site.trim(), payeur: fd.payeur.trim(), groupe: g, saisi_par: MOI.nom, saisi_le: now, source: L0.find(x => x.id === l.id)?.source || "saisie" };
+      b.set(doc(db, "achats", id), o); gardes.push(id); ACH = ACH.filter(x => x.id !== id).concat([{ id, ...o }]); });
+    L0.filter(a => !gardes.includes(a.id)).forEach(a => { b.delete(doc(db, "achats", a.id)); ACH = ACH.filter(x => x.id !== a.id); });
+    if (!e && fd.dep) b.set(doc(db, "depenses", "DEP-" + g), { date: fd.date, categorie: "Achat marchandises / composants", libelle: "Commande " + (fd.fournisseur || fd.site) + " : " + L.map(l => l.qte + " × " + nomArticle(l.type, l.code)).join(", "),
+      personne: fd.payeur.trim(), montant: Math.round(L.reduce((s, l) => s + l.cu * l.qte, 0)), montant_eur: fd.devise === "EUR" ? Math.round(L.reduce((s, l) => s + l.cu * l.qte, 0) / t * 100) / 100 : null, site: fd.site.trim(), pays: "", achat: g, saisi_par: MOI.nom, saisi_le: now });
+    await b.commit();
+    await persisterCouts(ACH.filter(a => gardes.includes(a.id) || (fd.envoi && a.envoi === fd.envoi) || (a0.envoi && a.envoi === a0.envoi)).map(a => a.id));
+    fermer(); toast("Commande enregistrée : prix unitaires recalculés."); afficher();
+  });
+}
+
+function formEnvoi(e) {
+  const ed = !!e; e = e || { id: nouvelId("ENV-"), ref: "", mode: "Avion", transporteur: "", depart: aujourdhui(), arrivee: "", statut: "preparation", base: "poids", frais: [{ libelle: "Fret", montant: "", devise: "FCFA" }], tarif: "", tarif_devise: "FCFA", poids_facture: "" };
+  const limite = new Date(Date.now() - 150 * 864e5).toISOString().slice(0, 10);
+  const candidats = ACH.filter(a => a.envoi === e.id || (!a.envoi && a.source !== "import" && a.date >= limite)).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 200);
+  const fl = (x = {}) => `<div class="champs fr" style="grid-template-columns:1.6fr 1fr .8fr auto;align-items:end"><label>Frais<select name="lib">${FRAIS_ENVOI.map(n => `<option ${x.libelle === n ? "selected" : ""}>${n}</option>`).join("")}</select></label><label>Montant<input name="m" inputmode="decimal" value="${esc(x.montant ?? "")}"></label><label>Devise<select name="dv"><option ${x.devise !== "EUR" ? "selected" : ""}>FCFA</option><option value="EUR" ${x.devise === "EUR" ? "selected" : ""}>€</option></select></label><button type="button" class="ghost petit" data-rm>✕</button></div>`;
+  const d = fenetre(`<h2>${ed ? "Envoi " + esc(e.ref || "") : "Nouvel envoi"}</h2><p class="muted" style="margin:0 0 14px">Colis, valise ou conteneur : cochez ce qu'il transporte. Ses frais sont répartis sur chaque article et entrent dans son prix unitaire.</p>
+  <form id="fE"><div class="champs"><label>Référence<input name="ref" value="${esc(e.ref)}" placeholder="ex. AWB 176-1234, valise Sidya"></label><label>Mode<select name="mode">${MODES_ENVOI.map(m => `<option ${e.mode === m ? "selected" : ""}>${m}</option>`).join("")}</select></label>
+    <label>Transporteur<input name="transporteur" value="${esc(e.transporteur || "")}" placeholder="DHL, Air France Cargo, transitaire…"></label><label>Statut<select name="statut">${Object.entries(STAT_ENV).map(([k, [t]]) => `<option value="${k}" ${e.statut === k ? "selected" : ""}>${t}</option>`).join("")}</select></label>
+    <label>Départ<input name="depart" type="date" value="${esc(e.depart || "")}"></label><label>Arrivée<input name="arrivee" type="date" value="${esc(e.arrivee || "")}"></label>
+    <label>Répartir les frais<select name="base">${Object.entries(BASES).map(([k, t]) => `<option value="${k}" ${e.base === k ? "selected" : ""}>${t}</option>`).join("")}</select><span class="aide">Avion : au poids · conteneur : au poids ou à la valeur</span></label></div>
+  <div class="card" style="margin-top:14px;box-shadow:none;background:#FBFAF6"><div class="h" style="font-size:15px">Calcul du fret au kilo <small id="pk"></small></div><div class="champs" style="grid-template-columns:1fr 1fr .8fr auto;align-items:end">
+    <label>Poids facturé (kg)<input name="poids_facture" inputmode="decimal" value="${esc(e.poids_facture || "")}" placeholder="auto"><span class="aide">Si le poids volumétrique est plus élevé</span></label><label>Tarif par kg<input name="tarif" inputmode="decimal" value="${esc(e.tarif || "")}"></label>
+    <label>Devise<select name="tarif_devise"><option>FCFA</option><option value="EUR" ${e.tarif_devise === "EUR" ? "selected" : ""}>€</option></select></label><button type="button" class="ghost" id="bFret">Calculer le fret</button></div></div>
+  <div id="frais" style="display:grid;gap:8px;margin-top:14px">${(e.frais || []).map(fl).join("")}</div><p><button type="button" class="ghost petit" id="bF">${I("plus")} Ajouter des frais</button></p>
+  <div class="h" style="font-size:15px;margin-top:8px">Articles transportés <small>commandes des 5 derniers mois pas encore rattachées</small></div>
+  <div class="scroll" style="max-height:300px;overflow-y:auto"><table id="tE"></table></div>
+  ${ed ? "" : `<label class="case"><input type="checkbox" name="dep" checked> Enregistrer les frais dans les dépenses (Transport Logistique)</label>`}
+  <div class="pied">${ed ? `<button type="button" class="danger" id="bDel">${I("poubelle")} Supprimer</button>` : ""}<button type="button" class="ghost" data-fermer>Annuler</button><button class="vif">Enregistrer l'envoi</button></div></form>`, false, true);
+  const f = d.querySelector("#fE"), coches = new Set(ACH.filter(a => a.envoi === e.id).map(a => a.id));
+  const lireFrais = () => [...f.querySelectorAll(".fr")].map(x => ({ libelle: x.querySelector("[name=lib]").value, montant: num(x.querySelector("[name=m]").value) || 0, devise: x.querySelector("[name=dv]").value })).filter(x => x.montant);
+  const calc = () => {
+    const tmp = { base: f.base.value, frais: lireFrais() }, sel = candidats.filter(a => coches.has(a.id) && a.qte > 0), S = sel.reduce((s, a) => s + baseEnvoi(tmp, a), 0), tot = fraisEnvoi(tmp), kg = sel.reduce((s, a) => s + a.qte * poidsLigne(a), 0) / 1000;
+    $("pk").textContent = `poids des articles cochés : ${nf(kg, 2)} kg${sel.some(a => !poidsLigne(a)) && tmp.base === "poids" ? " · attention : certains articles n'ont pas de poids" : ""}`;
+    $("tE").innerHTML = `<thead><tr><th></th><th>Article</th><th class="d">Qté</th><th class="d">Poids</th><th class="d">Valeur</th><th class="d">Part</th><th class="d">Transport / u.</th><th class="d">Coût rendu u.</th></tr></thead><tbody>${candidats.map(a => { const on = coches.has(a.id), part = on && S && a.qte > 0 ? baseEnvoi(tmp, a) / S : 0, tu = part ? tot * part / a.qte : 0;
+      return `<tr><td><input type="checkbox" class="ce" value="${esc(a.id)}" ${on ? "checked" : ""} style="width:20px;min-height:20px"></td><td>${esc(nomArticle(typeA(a), a.code))}<br><span class="muted">${dateFr(a.date)} · ${esc(a.fournisseur || a.site || "")}</span></td><td class="d">${a.qte || "?"}</td><td class="d">${poidsLigne(a) ? nf(a.qte * poidsLigne(a) / 1000, 2) + " kg" : '<span class="neg">?</span>'}</td>
+        <td class="d">${F(a.qte * enF(a.pu ?? a.cout_u, a.pu !== undefined && a.pu !== null ? a.devise : "FCFA", a.taux))}</td><td class="d">${part ? nf(part * 100, 1) + " %" : ""}</td><td class="d">${part ? F(tu) : ""}</td><td class="d">${part ? `<b>${F(enF(a.pu, a.devise, a.taux) + (+a.frais_u || 0) + tu)}</b>` : ""}</td></tr>`; }).join("")}
+      <tr class="totaux"><td colspan="5">Frais totaux de l'envoi</td><td colspan="3" class="d">${F(tot)}${kg ? " · " + F(tot / kg) + " par kg" : ""}</td></tr></tbody>`;
+  };
+  f.addEventListener("input", ev => { if (!ev.target.closest(".ce")) calc(); }); calc();
+  $("tE").addEventListener("change", ev => { const x = ev.target.closest(".ce"); if (x) { x.checked ? coches.add(x.value) : coches.delete(x.value); calc(); } });
+  $("bF").onclick = () => { $("frais").insertAdjacentHTML("beforeend", fl()); };
+  $("frais").addEventListener("click", ev => { if (ev.target.closest("[data-rm]")) { ev.target.closest(".fr").remove(); calc(); } });
+  $("bFret").onclick = () => { const kg = num(f.poids_facture.value) || candidats.filter(a => coches.has(a.id)).reduce((s, a) => s + (a.qte || 0) * poidsLigne(a), 0) / 1000, tr = num(f.tarif.value) || 0;
+    if (!kg || !tr) return toast("Indiquez le tarif par kg (et cochez des articles avec un poids).", 1);
+    let x = [...f.querySelectorAll(".fr")].find(r => r.querySelector("[name=lib]").value === "Fret"); if (!x) { $("frais").insertAdjacentHTML("afterbegin", fl({ libelle: "Fret" })); x = f.querySelector(".fr"); }
+    x.querySelector("[name=m]").value = Math.round(kg * tr * 100) / 100; x.querySelector("[name=dv]").value = f.tarif_devise.value; calc(); toast(`Fret : ${nf(kg, 2)} kg × ${nf(tr, 2)} = ${nf(kg * tr, 2)} ${f.tarif_devise.value === "EUR" ? "€" : "F"}`); };
+  if (ed) d.querySelector("#bDel").onclick = async () => { if (!confirm("Supprimer cet envoi ? Les articles restent, sans frais de transport.")) return; const b = writeBatch(db); ACH.filter(a => a.envoi === e.id).forEach(a => { a.envoi = null; b.update(doc(db, "achats", a.id), { envoi: null }); }); b.delete(doc(db, "envois", e.id)); await b.commit(); delete ENV[e.id]; await persisterCouts(ACH.filter(a => coches.has(a.id)).map(a => a.id)); fermer(); toast("Envoi supprimé."); afficher(); };
+  f.addEventListener("submit", async ev => {
+    ev.preventDefault(); const fd = Object.fromEntries(new FormData(f)), now = new Date().toISOString();
+    const o = { ref: fd.ref.trim() || "Envoi " + dateFr(fd.depart), mode: fd.mode, transporteur: fd.transporteur.trim(), statut: fd.statut, depart: fd.depart, arrivee: fd.arrivee, base: fd.base, frais: lireFrais(), tarif: num(fd.tarif) || null, tarif_devise: fd.tarif_devise, poids_facture: num(fd.poids_facture) || null, maj_par: MOI.nom, maj_le: now };
+    const b = writeBatch(db); b.set(doc(db, "envois", e.id), o); ENV[e.id] = { id: e.id, ...o };
+    const touches = ACH.filter(a => a.envoi === e.id || coches.has(a.id)).map(a => a.id);
+    for (const a of ACH) { const v = coches.has(a.id) ? e.id : (a.envoi === e.id ? null : a.envoi); if (v !== a.envoi) { a.envoi = v; b.update(doc(db, "achats", a.id), { envoi: v }); } }
+    if (!ed && fd.dep && fraisEnvoi(o)) b.set(doc(db, "depenses", "DEP-" + e.id), { date: fd.depart || aujourdhui(), categorie: "Transport Logistique", libelle: `${o.mode} · ${o.ref} : ${o.frais.map(x => x.libelle).join(", ")}`, personne: MOI.nom, montant: Math.round(fraisEnvoi(o)), montant_eur: null, site: o.transporteur, pays: "", envoi: e.id, saisi_par: MOI.nom, saisi_le: now });
+    await b.commit(); await persisterCouts(touches); fermer(); toast("Envoi enregistré : frais répartis sur " + coches.size + " ligne(s)."); go("#/achats/envois");
+  });
+}
+
+function formComposant(x) {
+  const ed = !!x, n = Object.keys(COMP).filter(k => /^CMP-\d+$/.test(k)).map(k => +k.slice(4)).reduce((a, b) => Math.max(a, b), 0) + 1;
+  x = x || { code: "CMP-" + String(n).padStart(2, "0"), nom: "", categorie: "Électronique", unite: "pièce", poids_g: "", prix_ref: "", seuil: "", fournisseur: "", notes: "" };
+  const d = fenetre(`<h2>${ed ? esc(x.nom) : "Nouveau composant"}</h2><form id="fK"><div class="champs" style="margin-top:14px">
+    <label>Référence<input name="code" value="${esc(x.code)}" ${ed ? "readonly" : ""} required></label><label class="large">Désignation<input name="nom" value="${esc(x.nom)}" required></label>
+    <label>Catégorie<select name="categorie">${CATS_COMP.map(c => `<option ${x.categorie === c ? "selected" : ""}>${c}</option>`).join("")}</select></label><label>Unité<select name="unite">${["pièce", "kit", "ensemble", "mètre", "kg", "lot"].map(u => `<option ${x.unite === u ? "selected" : ""}>${u}</option>`).join("")}</select></label>
+    <label>Poids unitaire (g)<input name="poids_g" inputmode="numeric" value="${esc(x.poids_g || "")}"><span class="aide">Sert à répartir le transport au poids</span></label>
+    <label>Prix de référence (F)<input name="prix_ref" inputmode="numeric" value="${esc(x.prix_ref || "")}"><span class="aide">Utilisé tant qu'aucun achat n'est saisi</span></label>
+    <label>Alerte stock bas à<input name="seuil" inputmode="numeric" value="${esc(x.seuil || "")}"></label><label>Fournisseur habituel<input name="fournisseur" value="${esc(x.fournisseur || "")}"></label>
+    <label class="large">Notes techniques<input name="notes" value="${esc(x.notes || "")}"></label></div>
+    <div class="pied"><button type="button" class="ghost" data-fermer>Annuler</button><button class="vif">Enregistrer</button></div></form>`);
+  d.querySelector("#fK").addEventListener("submit", async ev => { ev.preventDefault(); const fd = Object.fromEntries(new FormData(ev.target)), code = fd.code.trim().toUpperCase();
+    if (!ed && COMP[code]) return toast("Cette référence existe déjà.", 1);
+    const o = { nom: fd.nom.trim(), categorie: fd.categorie, unite: fd.unite, poids_g: num(fd.poids_g) || 0, prix_ref: num(fd.prix_ref) || 0, seuil: num(fd.seuil) || 0, fournisseur: fd.fournisseur.trim(), notes: fd.notes.trim() };
+    await setDoc(doc(db, "composants", code), o); COMP[code] = { code, ...o }; fermer(); toast(o.nom + " enregistré."); afficher(); });
+}
+
+// =====================================================================  PRODUITS ET MARGES (associes)
+async function vProduits() {
+  const ph = await photos(), prods = tri(P), atelierCodes = prods.filter(p => p.format).map(p => p.code);
+  V.innerHTML = entete("Produits et marges", "Chaque prix de revient est détaillé : produit ou kit acheté, composants de la nomenclature (prix pondérés, transport compris), main d'œuvre. Cliquez sur un produit pour sa fiche de coût.", `<button class="vif" id="bN">${I("plus")} Nouveau produit</button>`) +
+  `<div class="card"><div class="scroll"><table><thead><tr><th></th><th>Produit</th><th>Composition</th><th class="d">Prix de revient</th><th class="d">Prix conseillé</th><th class="d">Prix de vente</th><th class="d">Marge / pièce</th><th class="d">Stock</th></tr></thead><tbody>
+  ${prods.map(p => { const fc = ficheCout(p.code), r = revient(p.code), c = conseille(p.code), m = r !== null && p.prix_vente ? p.prix_vente - r : null;
+    return `<tr class="clic" data-href="#/produit/${esc(p.code)}"><td><div class="photo-prod" style="width:44px;height:44px;border-radius:10px;background-image:${ph[p.code] ? `url('${esc(ph[p.code])}')` : "none"}"></div></td>
+    <td><b>${esc(p.nom)}</b><br><span class="muted">${esc(p.code)} · ${esc(p.categorie || "")}${p.en_vente === false ? " · hors vente" : ""}</span></td>
+    <td style="white-space:normal;max-width:260px;font-size:13px">${fc.lignes.length ? fc.lignes.filter(l => l.type !== "mo" && l.type !== "autre" || l.lib.startsWith("Cellules")).map(l => (l.qte !== 1 ? l.qte + " × " : "") + esc(l.lib)).join(" + ") : '<span class="puce or">à définir</span>'}${fc.manque.length ? ` <span class="puce rouge">${fc.manque.length} sans prix</span>` : ""}</td>
+    <td class="d">${r !== null ? `<b>${F(r)}</b>` : "—"}</td><td class="d muted">${c ? F(c) : "—"}</td><td class="d"><b>${p.prix_vente ? F(p.prix_vente) : "—"}</b></td>
+    <td class="d">${m !== null ? `<b class="${m < 0 ? "neg" : "pos"}">${F(m)}</b><br><span class="muted">${nf(m / p.prix_vente * 100)} % du prix</span>` : "—"}</td><td class="d">${stockDe(p.code)}</td></tr>`; }).join("")}
+  </tbody></table></div><p class="muted" style="margin:12px 0 0">Prix conseillé = prix de revient × (1 + marge cible du produit), arrondi à 50 F.</p></div>`;
+  $("bN").onclick = () => formProduit(null, null, atelierCodes);
+}
+async function vProduit(code) {
+  const p = P[code]; if (!p) { V.innerHTML = entete("Produit introuvable") + `<a class="btn ghost" href="#/produits">${I("retour")} Produits</a>`; return; }
+  const ph = await photos(), fc = ficheCout(code), r = fc.lignes.length ? Math.round(fc.total) : null, pv = +p.prix_vente || 0, m = r !== null ? pv - r : null, mc = +margeCible(code);
+  const n = NOM[code] || { lignes: [], mo: 0, autres: 0, marge: mc }, atelierCodes = tri(P).filter(x => x.format).map(x => x.code);
+  let d12 = cleMois(aujourdhui()); for (let i = 0; i < 11; i++) d12 = moisPrecedent(d12);
+  const vs = actives(await ventesDepuis(d12 + "-01")), mois = []; for (let mm = d12, i = 0; i < 12; i++, mm = moisSuivant(mm)) mois.push(mm);
+  const qm = mm => vs.filter(v => cleMois(v.date) === mm).reduce((s, v) => s + v.lignes.filter(l => l.code === code).reduce((a, l) => a + l.qte, 0), 0);
+  const ca12 = vs.reduce((s, v) => s + v.lignes.filter(l => l.code === code).reduce((a, l) => a + l.qte * l.pu, 0), 0), q12 = mois.reduce((s, mm) => s + qm(mm), 0);
+  const kit = achatU(code), couleurs = ["#1E7A46", "#2563EB", "#7C3AED", "#0EA5E9", "#A16207", "#DB2777", "#64748B", "#E2C46A"];
+  const base = Math.max(pv, r || 0) || 1;
+  V.innerHTML = entete(esc(p.nom), `${esc(p.code)} · ${esc(p.categorie || "")} · garantie ${nf(p.garantie_mois)} mois${p.lien_atelier ? " · monté à l'atelier (" + esc(p.lien_atelier) + ")" : ""}`,
+    `<a class="btn ghost" href="#/produits">${I("retour")} Produits</a><button class="ghost" id="bFiche">Fiche commerciale</button><button class="vif" id="bProd">${I("plus")} Produire / assembler</button>`) +
+  `<div class="grille g4" style="margin-bottom:16px">
+    <div class="card kpi"><div class="photo-prod" style="width:56px;height:56px;background-image:${ph[code] ? `url('${esc(ph[code])}')` : "none"}"></div><div><span>Prix de vente</span><b>${pv ? F(pv) : "—"}</b><span>Conseillé : ${conseille(code) ? F(conseille(code)) : "—"} (marge ${nf(mc * 100)} %)</span></div></div>
+    <div class="card kpi"><div class="ic or">${I("produits")}</div><div><span>Prix de revient</span><b>${r !== null ? F(r) : "—"}</b><span>${fc.complet ? "Tous les coûts sont connus" : fc.lignes.length ? `<b class="neg" style="font-size:12px;display:inline">${fc.manque.length} composant(s) sans prix</b>` : "Nomenclature à définir"}</span></div></div>
+    <div class="card kpi"><div class="ic">${I("ok")}</div><div><span>Marge par pièce</span><b class="${m < 0 ? "neg" : "pos"}">${m !== null ? F(m) : "—"}</b><span>${m !== null && pv ? nf(m / pv * 100) + " % du prix · ×" + nf(pv / (r || 1), 2) + " le coût" : ""}</span></div></div>
+    <div class="card kpi"><div class="ic bleu">${I("ventes")}</div><div><span>Vendus sur 12 mois</span><b>${q12}</b><span>${F(ca12)} de CA · stock ${stockDe(code)}</span></div></div></div>
+  <div class="grille" style="grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:16px;margin-bottom:16px" id="g1">
+    <div class="card"><div class="h">Fiche de coût <small>d'où vient chaque franc</small></div>
+      ${r !== null ? `<div style="display:flex;height:34px;border-radius:10px;overflow:hidden;margin-bottom:6px">${fc.lignes.map((l, i) => `<div title="${esc(l.lib)} : ${F(l.total)}" style="width:${l.total / base * 100}%;background:${couleurs[i % couleurs.length]}"></div>`).join("")}${m > 0 ? `<div title="Marge : ${F(m)}" style="width:${m / base * 100}%;background:repeating-linear-gradient(45deg,#3FE08F,#3FE08F 6px,#7EF0B6 6px,#7EF0B6 12px)"></div>` : ""}</div>
+        <div class="legende" style="margin-bottom:14px">${fc.lignes.map((l, i) => `<span><i style="background:${couleurs[i % couleurs.length]}"></i>${esc(l.lib)} ${nf(l.total / base * 100)} %</span>`).join("")}${m > 0 ? `<span><i style="background:#3FE08F"></i>Marge ${nf(m / base * 100)} %</span>` : ""}</div>` : ""}
+      <div class="scroll"><table><thead><tr><th>Élément</th><th class="d">Qté</th><th class="d">Coût unitaire</th><th class="d">Total</th><th>Origine du prix</th></tr></thead><tbody>
+      ${fc.lignes.map(l => `<tr><td><b>${esc(l.lib)}</b>${l.code && l.type === "composant" ? `<br><span class="muted" style="font-family:ui-monospace,monospace">${esc(l.code)}</span>` : ""}</td><td class="d">${nf(l.qte, l.qte % 1 ? 2 : 0)}</td><td class="d">${l.src || l.type === "mo" || l.type === "autre" ? F(l.pu) : '<span class="puce rouge">aucun prix</span>'}</td><td class="d"><b>${F(l.total)}</b></td>
+        <td class="muted" style="white-space:normal;font-size:12px">${l.src ? (l.src.mode === "pondere" ? `moyenne pondérée de ${l.src.n} achat${l.src.n > 1 ? "s" : ""} (${nf(l.src.qte)} u.), transport inclus` : l.src.mode === "simple" ? `moyenne simple de ${l.src.n} prix : quantités à compléter` : "prix de référence saisi") + (l.src.dernier ? ` · dernier achat ${F(coutRendu(l.src.dernier))} le ${dateFr(l.src.dernier.date)}` : "") : l.type === "mo" ? "saisi dans la nomenclature" : l.type === "autre" ? "saisi" : "ajoutez un achat ou un prix de référence"}</td></tr>`).join("") || `<tr><td colspan="5" class="muted">Ajoutez la nomenclature ci-dessous.</td></tr>`}
+      ${r !== null ? `<tr class="totaux"><td colspan="3">Prix de revient</td><td class="d">${F(r)}</td><td></td></tr>${pv ? `<tr><td colspan="3">Prix de vente</td><td class="d"><b>${F(pv)}</b></td><td></td></tr><tr><td colspan="3"><b>Marge par pièce</b></td><td class="d"><b class="${m < 0 ? "neg" : "pos"}">${F(m)}</b></td><td></td></tr>` : ""}` : ""}</tbody></table></div></div>
+    <div class="pile"><div class="card"><div class="h">Simulateur de prix</div><label>Si je vends à (F)<input id="sim" inputmode="numeric" value="${pv || conseille(code) || ""}"></label><div class="analyse" id="simR"></div></div>
+      <div class="card"><div class="h">Ventes sur 12 mois <small>pièces</small></div>${gBarres(mois.map(mm => ({ l: moisCourt(mm), v: qm(mm) })), { obj: OBJ.produits?.[code] || 0, h: 170 })}</div></div></div>
+  <form class="card" id="fN"><div class="h">Nomenclature <small>ce qui compose une pièce</small></div>
+    ${kit ? `<div class="alerte info" style="margin:0 0 12px">${I("achats")}<div>Ce produit est aussi <b>acheté tel quel ou en kit</b> (${kit.n} achat${kit.n > 1 ? "s" : ""}, ${F(kit.f)} l'unité). Ce prix est compté en plus des composants ci-dessous.</div></div>` : ""}
+    <div id="nl" style="display:grid;gap:8px"></div><p><button type="button" class="ghost petit" id="bAL">${I("plus")} Ajouter un composant</button> <a href="#/achats/composants" class="btn ghost petit">Gérer les composants</a></p>
+    <div class="champs"><label>Libellé du kit acheté<input name="kit_lib" value="${esc(n.kit_lib || "")}" placeholder="Coque + carte (kit)"></label><label>Main d'œuvre / pièce (F)<input name="mo" inputmode="numeric" value="${esc(n.mo || "")}"></label>
+      <label>Autres frais / pièce (F)<input name="autres" inputmode="numeric" value="${esc(n.autres || "")}"></label><label>Libellé autres frais<input name="autres_lib" value="${esc(n.autres_lib || "")}" placeholder="QR, garantie, emballage…"></label>
+      <label>Marge cible (%)<input name="marge" inputmode="decimal" value="${esc(nf(mc * 100))}"></label>
+      ${!kit ? `<label>Prix d'achat du kit (€), si pas d'achat saisi<input name="achat_eur" inputmode="decimal" value="${esc(C[code]?.achat_eur || "")}"></label>` : ""}</div>
+    <div style="display:flex;justify-content:flex-end;margin-top:14px"><button class="vif">${I("ok")} Enregistrer la nomenclature</button></div></form>`;
+  if (matchMedia("(max-width:1100px)").matches) $("g1").style.gridTemplateColumns = "1fr";
+  const opt = sel => `<select name="comp"><option value="">— choisir —</option>${CATS_COMP.map(c => { const l = Object.values(COMP).filter(x => (x.categorie || "Autre") === c).sort((a, b) => a.nom.localeCompare(b.nom)); return l.length ? `<optgroup label="${esc(c)}">${l.map(x => `<option value="${esc(x.code)}" ${sel === x.code ? "selected" : ""}>${esc(x.nom)}</option>`).join("")}</optgroup>` : ""; }).join("")}</select>`;
+  const ln = (l = {}) => `<div class="champs nL" style="grid-template-columns:minmax(0,3fr) 1fr auto;align-items:end"><label>Composant${opt(l.comp)}</label><label>Quantité / pièce<input name="q" inputmode="decimal" value="${esc(l.qte ?? 1)}"></label><button type="button" class="ghost petit" data-rm>✕</button></div>`;
+  $("nl").innerHTML = (n.lignes || []).map(ln).join("") || ln();
+  $("bAL").onclick = () => $("nl").insertAdjacentHTML("beforeend", ln());
+  $("nl").addEventListener("click", ev => { if (ev.target.closest("[data-rm]")) ev.target.closest(".nL").remove(); });
+  const sim = () => { const s = num($("sim").value) || 0; $("simR").innerHTML = r !== null ? `<div><b class="${s - r < 0 ? "neg" : "pos"}">${F(s - r)}</b><span>Marge par pièce</span></div><div><b>${s ? nf((s - r) / s * 100) : 0} %</b><span>du prix de vente</span></div><div><b>${OBJ.produits?.[code] ? F((s - r) * OBJ.produits[code]) : "—"}</b><span>Marge/mois à l'objectif (${OBJ.produits?.[code] || 0} pièces)</span></div>` : '<p class="muted">Définissez d\'abord la nomenclature.</p>'; };
+  $("sim").oninput = sim; sim();
+  $("bFiche").onclick = () => formProduit(p, ph[code], atelierCodes);
+  $("bProd").onclick = () => production(code);
+  $("fN").addEventListener("submit", async ev => {
+    ev.preventDefault(); const fd = Object.fromEntries(new FormData(ev.target));
+    const lignes = [...$("nl").querySelectorAll(".nL")].map(x => ({ comp: x.querySelector("[name=comp]").value, qte: num(x.querySelector("[name=q]").value) || 0 })).filter(l => l.comp && l.qte);
+    const o = { lignes, kit_lib: fd.kit_lib.trim(), mo: num(fd.mo) || 0, autres: num(fd.autres) || 0, autres_lib: fd.autres_lib.trim(), marge: (num(fd.marge) ?? 35) / 100, maj_par: MOI.nom, maj_le: new Date().toISOString() };
+    await setDoc(doc(db, "nomenclatures", code), o); NOM[code] = o;
+    if (fd.achat_eur !== undefined) { const cv = { ...(C[code] || {}), achat_eur: num(fd.achat_eur) || 0 }; await setDoc(doc(db, "couts", code), cv); C[code] = cv; }
+    toast("Nomenclature enregistrée : prix de revient recalculé."); afficher();
+  });
+}
+function production(code) {
+  const n = NOM[code], p = P[code];
+  const d = fenetre(`<h2>Produire : ${esc(p.nom)}</h2><p class="muted" style="margin:0 0 14px">Ajoute les pièces terminées au stock et retire leurs composants du stock composants. Les packs montés à l'atelier le font automatiquement.</p>
+    <form id="fPr"><div class="champs"><label>Quantité produite<input name="q" inputmode="numeric" required></label><label>Lieu de stock<select name="emp">${CFG.emplacements.map(e => `<option ${e === CFG.emplacement_defaut ? "selected" : ""}>${esc(e)}</option>`).join("")}</select></label></div>
+    <div id="cons" class="muted" style="margin-top:12px"></div><div class="pied"><button type="button" class="ghost" data-fermer>Annuler</button><button class="vif">Valider la production</button></div></form>`);
+  const f = d.querySelector("#fPr"), maj = () => { const q = num(f.q.value) || 0; $("cons").innerHTML = (n?.lignes || []).length ? "Consommation : " + n.lignes.map(l => { const s = stockComp(l.comp).stock, besoin = l.qte * q; return `${esc(COMP[l.comp]?.nom || l.comp)} <b class="${besoin > s ? "neg" : ""}">${nf(besoin)}</b> (stock ${nf(s)})`; }).join(" · ") : "Aucune nomenclature : seul le stock du produit augmente."; };
+  f.addEventListener("input", maj); maj();
+  f.addEventListener("submit", async ev => { ev.preventDefault(); const q = num(f.q.value) || 0, emp = f.emp.value; if (q <= 0) return toast("Quantité invalide.", 1);
+    const id = nouvelId("PRD-"), now = new Date().toISOString();
+    await runTransaction(db, async tx => { const r = doc(db, "stocks", code), s = await tx.get(r), qq = { ...(s.exists() ? s.data().q || {} : {}) }; qq[emp] = (qq[emp] || 0) + q; tx.set(r, { q: qq }); STK[code] = { q: qq };
+      tx.set(doc(db, "mouvements", id), { date: aujourdhui(), le: now, code, emplacement: emp, qte: q, type: "production", ref: id, par: MOI.nom });
+      (n?.lignes || []).forEach((l, i) => { const m = { date: aujourdhui(), le: now, code: l.comp, qte: -l.qte * q, type: "production", produit: code, ref: id, par: MOI.nom }; tx.set(doc(db, "mouvements_comp", id + "-" + i), m); CONSO.push(m); }); });
+    fermer(); toast(q + " × " + p.nom + " ajouté(s) au stock."); afficher(); });
+}
 function formProduit(p, photo, atelierCodes) {
-  const e = !!p; p = p || { code: "", nom: "", categorie: "Powerbank", prix_vente: "", garantie_mois: 12, seuil: 5, en_vente: true };
-  const c = C[p.code] || { achat_eur: "", nb_cellules: 3, cout_cellule_eur: 0.33, valo_cellule_eur: 1, autres_fcfa: 0, marge: 0.35 };
+  const e = !!p; p = p || { code: "", nom: "", categorie: "Powerbank", prix_vente: "", garantie_mois: 12, seuil: 5, en_vente: true, poids_g: "" };
   const cats = [...new Set([...Object.values(P).map(x => x.categorie).filter(Boolean), "Powerbank", "Powerbank Wi-Fi", "Powerbank ordinateur", "Batterie LiFePO4", "Station solaire", "Accessoire"])];
   const d = fenetre(`<h2>${e ? esc(p.nom) : "Nouveau produit"}</h2>
   <form id="fP"><div style="display:flex;gap:14px;align-items:center;margin:14px 0 16px"><div class="photo-prod" id="ap" style="width:90px;height:90px;background-image:${photo ? `url('${esc(photo)}')` : "none"}"></div>
@@ -654,38 +884,24 @@ function formProduit(p, photo, atelierCodes) {
     <label>Catégorie<input name="categorie" list="cats" value="${esc(p.categorie || "")}"><datalist id="cats">${cats.map(x => `<option value="${esc(x)}">`).join("")}</datalist></label>
     <label>Prix de vente boutique (F)<input name="prix_vente" inputmode="numeric" value="${esc(p.prix_vente)}" required></label>
     <label>Garantie (mois)<input name="garantie_mois" inputmode="numeric" value="${esc(p.garantie_mois ?? 12)}"></label>
+    <label>Poids d'une pièce (g)<input name="poids_g" inputmode="numeric" value="${esc(p.poids_g || "")}"><span class="aide">Pour répartir le transport s'il est acheté fini</span></label>
     <label>Alerte stock bas à<input name="seuil" inputmode="numeric" value="${esc(p.seuil ?? "")}"></label>
-    <label>Monté à l'atelier sous le code<select name="lien_atelier"><option value="">— non (produit acheté fini)</option>${atelierCodes.filter(x => x !== p.code).map(x => `<option ${p.lien_atelier === x ? "selected" : ""}>${esc(x)}</option>`).join("")}</select><span class="aide">Le scan du QR en caisse vend ce produit</span></label>
+    <label>Monté à l'atelier sous le code<select name="lien_atelier"><option value="">— non</option>${atelierCodes.filter(x => x !== p.code).map(x => `<option ${p.lien_atelier === x ? "selected" : ""}>${esc(x)}</option>`).join("")}</select><span class="aide">Le scan du QR en caisse vend ce produit</span></label>
     <label class="case"><input type="checkbox" name="en_vente" ${p.en_vente !== false ? "checked" : ""}> En vente à la caisse</label>
-  </div>
-  <h3 style="font-size:15px;margin:22px 0 10px">Prix de revient <span class="muted">(visible uniquement par les associés)</span></h3>
-  <div class="champs">
-    ${(a => a && a.mode !== "manuel" ? `<div class="large alerte info" style="margin:0">${I("achats")}<div>Prix d'achat unitaire : <b>${F(a.f)}</b>, ${MODE_ACHAT[a.mode]} sur ${a.n} achat${a.n > 1 ? "s" : ""}. Il vient de la page <a href="#/achats" data-fermer><b>Achats</b></a>.</div></div><input type="hidden" name="achat_eur" value="${esc(c.achat_eur || 0)}">`
-      : `<label>Prix d'achat unitaire (€)<input name="achat_eur" inputmode="decimal" value="${esc(c.achat_eur)}"><span class="aide">Utilisé tant qu'aucun achat n'est enregistré</span></label>`)(achatU(p.code))}
-    <label>Nombre de cellules<input name="nb_cellules" inputmode="numeric" value="${esc(c.nb_cellules)}"></label>
-    <label>Coût réel d'une cellule (€)<input name="cout_cellule_eur" inputmode="decimal" value="${esc(c.cout_cellule_eur)}"><span class="aide">« Cours moyen cellules »</span></label>
-    <label>Valorisation cellule pour le prix (€)<input name="valo_cellule_eur" inputmode="decimal" value="${esc(c.valo_cellule_eur)}"></label>
-    <label>Autres frais par unité (F)<input name="autres_fcfa" inputmode="numeric" value="${esc(c.autres_fcfa || 0)}"><span class="aide">Emballage, QR, transport…</span></label>
-    <label>Marge cible<input name="marge" inputmode="decimal" value="${esc(c.marge)}"><span class="aide">0,35 = 35 %</span></label>
-  </div><div class="analyse" id="calc"></div>
+  </div><p class="muted">Le prix de revient se règle dans la fiche du produit (nomenclature) et dans Achats.</p>
   <div class="pied"><button type="button" class="ghost" data-fermer>Annuler</button><button class="vif" id="bP">Enregistrer</button></div></form>`);
-  const f = d.querySelector("#fP"), t = CFG.taux;
-  const au = achatU(p.code);
-  const calc = () => { const g = k => num(f[k].value) || 0, ae = au && au.mode !== "manuel" ? au.f / t : g("achat_eur"), r = Math.round((ae + g("nb_cellules") * g("cout_cellule_eur")) * t + g("autres_fcfa")), cs = Math.ceil((ae + g("nb_cellules") * g("valo_cellule_eur")) * (1 + g("marge")) * t + g("autres_fcfa")), pv = g("prix_vente");
-    $("calc").innerHTML = `<div><b>${F(r)}</b><span>Prix de revient</span></div><div><b>${F(cs)}</b><span>Prix conseillé</span></div><div><b class="${pv - r < 0 ? "neg" : "pos"}">${r ? nf((pv - r) / r * 100) + " %" : "—"}</b><span>Marge au prix de vente</span></div><div><b>${F(pv - r)}</b><span>Gain par unité</span></div>`; };
-  f.addEventListener("input", calc); calc();
+  const f = d.querySelector("#fP");
   f.photo.onchange = () => { const x = f.photo.files[0]; if (x) $("ap").style.backgroundImage = `url('${URL.createObjectURL(x)}')`; };
   f.addEventListener("submit", async ev => {
     ev.preventDefault(); const fd = new FormData(f), code = String(fd.get("code")).trim().toUpperCase();
     if (!e && P[code]) return toast("Ce code existe déjà.", 1);
-    const v = { nom: fd.get("nom").trim(), categorie: fd.get("categorie").trim(), prix_vente: num(fd.get("prix_vente")) || 0, garantie_mois: num(fd.get("garantie_mois")) ?? 12, seuil: num(fd.get("seuil")) || 0,
+    const v = { nom: fd.get("nom").trim(), categorie: fd.get("categorie").trim(), prix_vente: num(fd.get("prix_vente")) || 0, garantie_mois: num(fd.get("garantie_mois")) ?? 12, seuil: num(fd.get("seuil")) || 0, poids_g: num(fd.get("poids_g")) || 0,
       lien_atelier: fd.get("lien_atelier") || "", en_vente: !!fd.get("en_vente"), ordre: p.ordre ?? 50 };
-    const cv = {}; for (const k of ["achat_eur", "nb_cellules", "cout_cellule_eur", "valo_cellule_eur", "autres_fcfa", "marge"]) cv[k] = num(fd.get(k)) ?? 0;
     $("bP").disabled = true;
     try {
       const x = f.photo.files[0]; if (x) { const u = await reduirePhoto(x); await setDoc(doc(db, "photos", code), { data: u, maj: new Date().toISOString() }); if (PH) PH[code] = u; }
-      await setDoc(doc(db, "produits", code), v, { merge: true }); await setDoc(doc(db, "couts", code), cv);
-      P[code] = { ...(P[code] || {}), code, ...v }; C[code] = cv; fermer(); toast(v.nom + " enregistré."); afficher();
+      await setDoc(doc(db, "produits", code), v, { merge: true });
+      P[code] = { ...(P[code] || {}), code, ...v }; fermer(); toast(v.nom + " enregistré."); e ? afficher() : go("#/produit/" + code);
     } catch (err) { toast("Échec : " + err.message, 1); $("bP").disabled = false; }
   });
 }
@@ -891,7 +1107,7 @@ async function vReglages(arg) {
   if (ongletR === "import") {
     R.innerHTML = `<div class="card" style="max-width:760px"><div class="h">Importer l'historique de vos fichiers Excel</div>
       <p>Choisissez le fichier <b>historique_greenbridge.json</b> fourni avec le site. Il contient, déjà nettoyés :</p>
-      <ul style="line-height:1.8"><li>les <b>16 produits</b> et leurs prix (onglet « Prix de Ventes »)</li><li>les <b>prix d'achat unitaires mois par mois</b> (onglet « Achats produits »)</li><li>vos <b>objectifs</b> (fichier « Déploiement 2027 »)</li><li>les <b>123 ventes</b> de mars à octobre 2026 (« données_ventes »)</li><li>les <b>46 apports</b> des associés et les <b>52 dépenses</b> (« Synthèse financière »)</li></ul>
+      <ul style="line-height:1.8"><li>les <b>16 produits</b> et leurs prix (onglet « Prix de Ventes »)</li><li>les <b>prix d'achat unitaires mois par mois</b> (onglet « Achats produits »)</li><li>vos <b>objectifs</b>, les <b>composants</b> de votre nomenclature (CMP-01 à CMP-43 + cellules) et la composition de chaque produit (fichier « Déploiement 2027 »)</li><li>les <b>123 ventes</b> de mars à octobre 2026 (« données_ventes »)</li><li>les <b>46 apports</b> des associés et les <b>52 dépenses</b> (« Synthèse financière »)</li></ul>
       <p class="muted">Vous pouvez l'importer plusieurs fois sans créer de doublons. Les produits déjà modifiés dans le site gardent leur photo.</p>
       <label>Fichier<input type="file" id="fj" accept=".json,application/json"></label><p id="res" class="muted"></p></div>`;
     $("fj").onchange = async () => { const f = $("fj").files[0]; if (!f) return; $("res").textContent = "Import en cours…";
@@ -909,8 +1125,10 @@ async function importer(J) {
       total: v.montant, paye, reste: v.montant - paye, paiements: paye ? [{ le: v.date + "T12:00:00", mode: "Historique Excel", montant: paye, par: v.vendeur }] : [], statut: !v.concu ? "commande" : v.encaisse ? "payee" : "credit", source: "import" }, false]); });
   J.apports.forEach((a, i) => ops.push([doc(db, "apports", "HA-" + String(i + 1).padStart(4, "0")), { ...a, montant_eur: a.montant_eur || null, source: "import" }, false]));
   J.depenses.forEach((a, i) => ops.push([doc(db, "depenses", "HD-" + String(i + 1).padStart(4, "0")), { ...a, montant_eur: a.montant_eur || null, source: "import" }, false]));
-  (J.achats || []).forEach((a, i) => ops.push([doc(db, "achats", "HX-" + String(i + 1).padStart(4, "0")), { date: a.date, code: a.code, nom: a.nom, qte: a.qte ?? null, pu: a.pu_eur, devise: "EUR", taux: CFG.taux, frais_u: 0,
-    cout_u: Math.round(a.pu_eur * CFG.taux * 100) / 100, fournisseur: "", site: "Aliexpress", payeur: "", note: "Excel « Achats produits » : livraison mutualisée incluse", source: "import" }, true]));
+  for (const k of (J.composants || [])) if (!COMP[k.code]) ops.push([doc(db, "composants", k.code), { nom: k.nom, categorie: k.categorie, unite: k.unite, poids_g: k.poids_g || 0, prix_ref: k.prix_ref || 0, seuil: 0, fournisseur: "", notes: k.notes || "" }, false]);
+  for (const [c, n] of Object.entries(J.nomenclatures || {})) if (!NOM[c]) ops.push([doc(db, "nomenclatures", c), n, false]);
+  (J.achats || []).forEach((a, i) => ops.push([doc(db, "achats", "HX-" + String(i + 1).padStart(4, "0")), { type: a.type || "produit", groupe: "XL-" + a.date, fournisseur: "Excel (" + moisDe(a.date.slice(0, 7)) + ")", date: a.date, code: a.code, nom: a.nom, qte: a.qte ?? null, pu: a.pu_eur, devise: "EUR", taux: CFG.taux, frais_u: 0,
+    cout_u: Math.round(a.pu_eur * CFG.taux * 100) / 100, site: "Aliexpress", payeur: "", note: "Excel « Achats produits » : livraison mutualisée incluse", source: "import" }, true]));
   if (J.objectifs && !(await getDoc(doc(db, "config", "objectifs"))).exists()) ops.push([doc(db, "config", "objectifs"), { ca_mensuel: J.objectifs.ca_mensuel, marge_pct: J.objectifs.marge_pct, produits: J.objectifs.produits }, false]);
   for (let i = 0; i < ops.length; i += 400) { const b = writeBatch(db); for (const [r, d, m] of ops.slice(i, i + 400)) m ? b.set(r, d, { merge: true }) : b.set(r, d); await b.commit(); }
   await setDoc(doc(db, "config", "societe"), { associes: CFG.associes, emplacements: CFG.emplacements }, { merge: true });

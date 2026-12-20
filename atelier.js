@@ -455,12 +455,14 @@ async function vPack(id) {
         const ajout = tout.filter(x => !cs.some(y => y.id === x.id)), snaps = await Promise.all(ajout.map(x => tx.get(doc(db, "cellules", x.id))));
         const vendu = Object.values(P).find(x => x.lien_atelier === u.modele && x.en_vente !== false), codeStock = vendu ? vendu.code : u.modele;
         const stk = !p ? await tx.get(doc(db, "stocks", codeStock)) : null;
+        const nomc = !p ? await tx.get(doc(db, "nomenclatures", codeStock)).catch(() => null) : null;
         for (const s of snaps) if (!s.exists() || s.data().pack) throw new Error((s.id || "") + " vient d'être prise dans un autre pack. Rechargez la page.");
         tx.set(doc(db, "packs", u.serie), { modele: u.modele, carte: $("carte").value.trim(), technicien: $("tech").value.trim(), notes: $("notes").value.trim(), statut: $("statut").value,
           monte_le: monte, modifie_le: now, cree_le: p?.cree_le || now, sav: p?.sav || [], vendu_le: p?.vendu_le || null, vente: p?.vente || null });
         tx.set(doc(db, "packs_public", u.serie), { modele: u.modele, monte_le: monte });
         if (stk) { const q = { ...(stk.exists() ? stk.data().q || {} : {}) }; q[EMP_DEF] = (q[EMP_DEF] || 0) + 1; tx.set(stk.ref, { q });
           tx.set(doc(db, "mouvements", "AT-" + u.serie), { date: monte, le: now, code: codeStock, emplacement: EMP_DEF, qte: 1, type: "atelier", ref: u.serie, par: $("tech").value.trim() }); }
+        if (nomc && nomc.exists()) (nomc.data().lignes || []).forEach((l, i) => tx.set(doc(db, "mouvements_comp", "AT-" + u.serie + "-" + i), { date: monte, le: now, code: l.comp, qte: -(+l.qte || 0), type: "atelier", produit: codeStock, ref: u.serie, par: $("tech").value.trim() }));
         const pos = {}; tout.forEach(x => { pos[x.groupe] = (pos[x.groupe] || 0) + 1; });
         const cpt = {}; for (const x of [...tout].sort((a, b) => a.groupe - b.groupe)) { cpt[x.groupe] = (cpt[x.groupe] || 0) + 1; x.position = x.groupe * c.p + cpt[x.groupe]; }
         for (const x of ajout) tx.update(doc(db, "cellules", x.id), { pack: u.serie, groupe: x.groupe, position: x.position });
