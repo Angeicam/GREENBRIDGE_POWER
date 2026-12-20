@@ -92,3 +92,9 @@ nav#menu a.ext{color:#9FB3A6;font-size:14px}
 
 .kpis .kpi b{font-size:22px;white-space:nowrap}
 .kpis .kpi{padding:16px}
+
+.bconv{margin:14px 10px 0;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.16);color:#fff;border-radius:12px;padding:10px 12px;font-weight:700;text-align:left;cursor:pointer;display:flex;justify-content:space-between;align-items:center}
+.bconv span{font-weight:500;font-size:12px;opacity:.7}.bconv:hover{background:rgba(255,255,255,.13)}
+.bconv2{margin-left:auto;margin-right:8px;background:#fff;border:1px solid var(--line);border-radius:10px;padding:6px 10px;font-weight:700}
+.conv-live{margin:12px 0 0;padding:10px 14px;border-radius:10px;background:#EEF6F0;color:var(--vert);font-size:15px}.conv-live:empty{display:none}.conv-live b{font-size:17px}
+.unite-dv{font-style:normal;color:var(--or);font-weight:700}

@@ -26,6 +26,17 @@ const garder = () => { try { localStorage.setItem("gb_pro", JSON.stringify(MEM))
 const A = () => MOI.role === "associe";
 const F = v => nf(Math.round(+v || 0)) + " F";
 const num = v => { v = String(v ?? "").replace(",", ".").replace(/\s/g, ""); return v === "" || isNaN(v) ? null : +v; };
+
+// ---- Montants lisibles : 200000 -> « 200 000 » pendant la saisie (num() enleve les espaces)
+const espacer = v => { v = String(v ?? ""); const neg = /^\s*-/.test(v); v = v.replace(/[^\d.,]/g, ""); const i = v.search(/[.,]/);
+  const e = (i < 0 ? v : v.slice(0, i)).replace(/\B(?=(\d{3})+(?!\d))/g, " "), d = i < 0 ? "" : "," + v.slice(i + 1).replace(/[.,]/g, ""); return (neg ? "-" : "") + e + d; };
+const CHIFFRE = 'input[inputmode="numeric"]:not([data-brut]),input[inputmode="decimal"]:not([data-brut])';
+document.addEventListener("input", ev => { const x = ev.target; if (!x.matches?.(CHIFFRE)) return;
+  const avant = x.value.slice(0, x.selectionStart ?? x.value.length).replace(/[^\d.,-]/g, "").length, nv = espacer(x.value); if (nv === x.value) return;
+  x.value = nv; let p = 0, n = 0; while (p < nv.length && n < avant) { if (/[\d.,-]/.test(nv[p])) n++; p++; } try { x.setSelectionRange(p, p); } catch {} }, true);
+const espacerTout = r => r.querySelectorAll?.(CHIFFRE).forEach(x => { if (x !== document.activeElement && x.value) { const nv = espacer(x.value); if (nv !== x.value) x.value = nv; } });
+document.addEventListener("focusout", ev => { if (ev.target.matches?.(CHIFFRE) && ev.target.value) ev.target.value = espacer(ev.target.value); }, true);
+new MutationObserver(ms => ms.forEach(m => m.addedNodes.forEach(n => n.nodeType === 1 && espacerTout(n)))).observe(document.documentElement, { childList: true, subtree: true });
 const cleMois = d => (d || "").slice(0, 7);
 const moisDe = k => MOIS[+k.slice(5, 7) - 1] + " " + k.slice(0, 4);
 const moisCourt = k => MOIS[+k.slice(5, 7) - 1].slice(0, 4).replace(/\.$/, "") + ". " + k.slice(2, 4);
@@ -51,6 +62,8 @@ const typeA = a => a.type || (COMP[a.code] ? "composant" : "produit");
 const nomArticle = (type, code) => type === "composant" ? (COMP[code]?.nom || code) : (P[code]?.nom || code);
 const taux = () => CFG.taux || 655.957;
 const enF = (v, devise, t) => (+v || 0) * (devise === "EUR" ? (t || taux()) : 1);
+const convTexte = (v, dv) => !v ? "" : dv === "EUR" ? `${nf(v, 2)} € = <b>${F(v * taux())}</b>` : `${F(v)} ≈ <b>${nf(v / taux(), 2)} €</b>`;
+const devisePref = () => MEM.devise || "FCFA", retenirDevise = dv => { if (dv && MEM.devise !== dv) { MEM.devise = dv; garder(); } };
 const fraisEnvoi = e => (e?.frais || []).reduce((s, f) => s + enF(f.montant, f.devise), 0);
 const poidsLigne = a => (+a.poids_g || (typeA(a) === "composant" ? +COMP[a.code]?.poids_g : +P[a.code]?.poids_g) || 0);
 function baseEnvoi(e, a) { return e.base === "poids" ? a.qte * poidsLigne(a) : e.base === "quantite" ? a.qte : a.qte * enF(a.pu, a.devise, a.taux); }
@@ -115,6 +128,15 @@ const I = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${({
 let tT;
 function toast(t, ko) { const e = $("toast"); e.textContent = t; e.className = "vu" + (ko ? " ko" : ""); clearTimeout(tT); tT = setTimeout(() => e.className = "", 3400); }
 const dlg = $("dlg");
+function convertisseur() {
+  const d = fenetre(`<h2>Convertisseur € ⇄ F CFA</h2><p class="muted" style="margin:0 0 14px">Taux fixe officiel : 1 € = ${nf(taux(), 3)} F CFA. Il ne change jamais : toutes les pages convertissent automatiquement.</p>
+    <div class="champs"><label>Euros (€)<input id="cvE" inputmode="decimal" autofocus></label><label>Francs CFA (F)<input id="cvF" inputmode="decimal"></label></div>
+    <div class="pied"><button type="button" class="ghost" data-fermer>Fermer</button></div>`);
+  const E = d.querySelector("#cvE"), Fc = d.querySelector("#cvF");
+  E.oninput = () => { const v = num(E.value); Fc.value = v === null ? "" : espacer(String(Math.round(v * taux()))); };
+  Fc.oninput = () => { const v = num(Fc.value); E.value = v === null ? "" : espacer((Math.round(v / taux() * 100) / 100).toFixed(2)); };
+  E.focus();
+}
 function fenetre(html, fixe, large) { $("dlgC").innerHTML = html; dlg.dataset.fixe = fixe ? "1" : ""; dlg.style.width = large ? "min(1040px, calc(100% - 24px))" : ""; if (!dlg.open) dlg.showModal(); return $("dlgC"); }
 const fermer = () => { dlg.close(); arreterCamera(); };
 dlg.addEventListener("cancel", e => { if (dlg.dataset.fixe) e.preventDefault(); else arreterCamera(); });
@@ -133,6 +155,7 @@ $("fLogin").addEventListener("submit", async e => {
 });
 $("bSortir").innerHTML = I("sortir");
 for (const b of ["bSortir", "bSortir2"]) $(b).addEventListener("click", () => signOut(auth));
+for (const b of ["bConv", "bConv2"]) $(b)?.addEventListener("click", convertisseur);
 
 onAuthStateChanged(auth, async user => {
   $("login").hidden = !!user; $("app").hidden = !user; if (!user) return;
@@ -825,15 +848,15 @@ function formCommande(gid) {
   const L0 = gid ? ACH.filter(a => (a.groupe || a.id) === gid) : [], e = L0.length > 0, a0 = L0[0] || {}, t = taux();
   const ligne = (x = {}) => { const sel = x.code ? typeA(x) + "|" + x.code : ""; return `<div class="champs lA" data-id="${esc(x.id || "")}" style="grid-template-columns:minmax(0,2.4fr) .8fr 1fr 1fr .8fr auto;align-items:end;padding:10px;border:1px solid var(--line);border-radius:12px;background:#FBFAF6">
     <label>Article${selectArticle(sel)}</label><label>Quantité<input name="qte" inputmode="numeric" value="${esc(x.qte ?? "")}"></label>
-    <label>Prix<select name="mp"><option value="u">à l'unité</option><option value="lot">pour toute la ligne</option></select></label><label>Montant<input name="pu" inputmode="decimal" value="${esc(x.pu ?? (x.cout_u && !x.pu ? Math.round(x.cout_u) : ""))}"></label>
+    <label>Prix<select name="mp"><option value="u">à l'unité</option><option value="lot">pour toute la ligne</option></select></label><label>Montant <i class="unite-dv"></i><input name="pu" inputmode="decimal" value="${esc(x.pu ?? (x.cout_u && !x.pu ? Math.round(x.cout_u) : ""))}"></label>
     <label>Poids u. (g)<input name="poids" inputmode="numeric" value="${esc(x.poids_g || "")}" placeholder="auto"></label><button type="button" class="ghost petit" data-rm aria-label="Retirer">✕</button></div>`; };
   const d = fenetre(`<h2>${e ? "Commande du " + dateFr(a0.date) : "Nouvelle commande fournisseur"}</h2><p class="muted" style="margin:0 0 14px">Achetez en gros : indiquez le prix à l'unité ou le prix total de la ligne. Les frais de port du fournisseur sont répartis à la valeur ; le transport international se règle dans l'<b>envoi</b>.</p>
   <form id="fC"><div class="champs"><label>Date<input name="date" type="date" value="${esc(a0.date || aujourdhui())}" required></label>
     <label>Fournisseur<input name="fournisseur" value="${esc(a0.fournisseur || "")}" placeholder="Nom de la boutique"></label><label>Site / pays<input name="site" value="${esc(a0.site || "Aliexpress")}"></label>
-    <label>Devise des prix<select name="devise"><option value="EUR" ${(a0.devise || "EUR") === "EUR" ? "selected" : ""}>€ (×${nf(t, 3)})</option><option value="FCFA" ${a0.devise === "FCFA" ? "selected" : ""}>F CFA</option><option value="USD" disabled>$ (bientôt)</option></select></label>
+    <label>Devise des prix<select name="devise"><option value="EUR" ${(a0.devise || MEM.devise_achat || "EUR") === "EUR" ? "selected" : ""}>€ euro</option><option value="FCFA" ${(a0.devise || MEM.devise_achat) === "FCFA" ? "selected" : ""}>F CFA</option><option value="USD" disabled>$ (bientôt)</option></select></label>
     <label>Payé par<input name="payeur" list="la" value="${esc(a0.payeur || MOI.nom)}"><datalist id="la">${[...CFG.associes, "Caisse société"].map(x => `<option value="${esc(x)}">`).join("")}</datalist></label>
     <label>Envoi (transport)<select name="envoi"><option value="">— aucun / déjà inclus</option>${Object.values(ENV).map(x => `<option value="${esc(x.id)}" ${a0.envoi === x.id ? "selected" : ""}>${esc(x.ref || x.id)} · ${esc(x.mode)}</option>`).join("")}</select></label>
-    <label>Frais de port fournisseur (même devise)<input name="frais" inputmode="decimal" value="${esc(e ? "0" : "0")}"><span class="aide">${e ? "Laissez 0 pour garder les frais déjà répartis" : "Réparti à la valeur entre les lignes"}</span></label></div>
+    <label>Frais de port fournisseur <i class="unite-dv"></i><input name="frais" inputmode="decimal" value="${esc(e ? "0" : "0")}"><span class="aide">${e ? "Laissez 0 pour garder les frais déjà répartis" : "Réparti à la valeur entre les lignes"}</span></label></div>
   <div id="lignes" style="display:grid;gap:8px;margin-top:14px">${(e ? L0 : [{}]).map(ligne).join("")}</div>
   <p><button type="button" class="ghost petit" id="bL">${I("plus")} Ajouter un article</button></p>
   ${e ? "" : `<label class="case"><input type="checkbox" name="dep" checked> Enregistrer aussi le montant dans les dépenses</label>`}
@@ -842,16 +865,17 @@ function formCommande(gid) {
   const f = d.querySelector("#fC");
   const lire = () => [...f.querySelectorAll(".lA")].map(x => { const [type, code] = x.querySelector("[name=art]").value.split("|"), q = num(x.querySelector("[name=qte]").value) || 0, m = num(x.querySelector("[name=pu]").value) || 0, lot = x.querySelector("[name=mp]").value === "lot";
     return { id: x.dataset.id, type, code, qte: q, pu: lot && q ? m / q : m, poids_g: num(x.querySelector("[name=poids]").value) || 0 }; }).filter(l => l.code);
-  const calc = () => { const L = lire(), dv = f.devise.value, val = L.reduce((s, l) => s + l.qte * l.pu, 0), fr = num(f.frais.value) || 0;
+  const calc = () => { f.querySelectorAll(".unite-dv").forEach(x => x.textContent = f.devise.value === "EUR" ? "(€)" : "(F)");
+    const L = lire(), dv = f.devise.value, val = L.reduce((s, l) => s + l.qte * l.pu, 0), fr = num(f.frais.value) || 0;
     L.forEach(l => { const old = L0.find(x => x.id === l.id); l.frais_u = fr ? enF(fr * (l.qte * l.pu / (val || 1)), dv) / (l.qte || 1) : (old?.frais_u || 0); l.devise = dv; l.taux = t; l.envoi = f.envoi.value; l.cu = enF(l.pu, dv) + l.frais_u; });
-    $("apc").innerHTML = L.length ? `<thead><tr><th>Article</th><th class="d">Qté</th><th class="d">Prix u.</th><th class="d">Port / u.</th><th class="d">Coût u. hors envoi</th><th class="d">Total</th></tr></thead><tbody>${L.map(l => `<tr><td>${esc(nomArticle(l.type, l.code))}</td><td class="d">${l.qte || "?"}</td><td class="d">${F(enF(l.pu, dv))}</td><td class="d">${F(l.frais_u)}</td><td class="d"><b>${F(l.cu)}</b></td><td class="d">${F(l.cu * l.qte)}</td></tr>`).join("")}
+    $("apc").innerHTML = L.length ? `<thead><tr><th>Article</th><th class="d">Qté</th><th class="d">Prix u.</th><th class="d">Port / u.</th><th class="d">Coût u. hors envoi</th><th class="d">Total</th></tr></thead><tbody>${L.map(l => `<tr><td>${esc(nomArticle(l.type, l.code))}</td><td class="d">${l.qte ? nf(l.qte) : "?"}</td><td class="d">${dv === "EUR" ? `<span class="muted">${nf(l.pu, 2)} € =</span> ` : ""}${F(enF(l.pu, dv))}</td><td class="d">${F(l.frais_u)}</td><td class="d"><b>${F(l.cu)}</b></td><td class="d">${F(l.cu * l.qte)}</td></tr>`).join("")}
       <tr class="totaux"><td colspan="5">Total commande ${f.envoi.value ? "(+ part du transport de l'envoi)" : ""}</td><td class="d">${F(L.reduce((s, l) => s + l.cu * l.qte, 0))}</td></tr></tbody>` : ""; return L; };
   f.addEventListener("input", calc); f.addEventListener("change", calc); calc();
   $("bL").onclick = () => { $("lignes").insertAdjacentHTML("beforeend", ligne()); calc(); };
   $("lignes").addEventListener("click", ev => { if (ev.target.closest("[data-rm]")) { ev.target.closest(".lA").remove(); calc(); } });
   if (e) d.querySelector("#bDel").onclick = async () => { if (!confirm("Supprimer toute la commande ?")) return; const b = writeBatch(db); L0.forEach(a => b.delete(doc(db, "achats", a.id))); await b.commit(); ACH = ACH.filter(a => !L0.includes(a)); fermer(); toast("Commande supprimée."); afficher(); };
   f.addEventListener("submit", async ev => {
-    ev.preventDefault(); const L = calc(), fd = Object.fromEntries(new FormData(f)); if (!L.length || L.some(l => !l.qte || !l.pu)) return toast("Chaque ligne doit avoir une quantité et un prix.", 1);
+    ev.preventDefault(); const L = calc(), fd = Object.fromEntries(new FormData(f)); if (fd.devise !== MEM.devise_achat) { MEM.devise_achat = fd.devise; garder(); } if (!L.length || L.some(l => !l.qte || !l.pu)) return toast("Chaque ligne doit avoir une quantité et un prix.", 1);
     const g = gid || nouvelId("CMD-"), b = writeBatch(db), now = new Date().toISOString(), gardes = [];
     L.forEach((l, i) => { const id = l.id || g + "-" + Date.now().toString(36) + i, o = { date: fd.date, type: l.type, code: l.code, nom: nomArticle(l.type, l.code), qte: l.qte, pu: Math.round(l.pu * 10000) / 10000, devise: l.devise, taux: t, frais_u: l.frais_u, poids_g: l.poids_g || null,
       envoi: fd.envoi || null, fournisseur: fd.fournisseur.trim(), site: fd.site.trim(), payeur: fd.payeur.trim(), groupe: g, saisi_par: MOI.nom, saisi_le: now, source: L0.find(x => x.id === l.id)?.source || "saisie" };
@@ -920,13 +944,16 @@ function formComposant(x) {
     <label>Référence<input name="code" value="${esc(x.code)}" ${ed ? "readonly" : ""} required></label><label class="large">Désignation<input name="nom" value="${esc(x.nom)}" required></label>
     <label>Catégorie<select name="categorie">${CATS_COMP.map(c => `<option ${x.categorie === c ? "selected" : ""}>${c}</option>`).join("")}</select></label><label>Unité<select name="unite">${["pièce", "kit", "ensemble", "mètre", "kg", "lot"].map(u => `<option ${x.unite === u ? "selected" : ""}>${u}</option>`).join("")}</select></label>
     <label>Poids unitaire (g)<input name="poids_g" inputmode="numeric" value="${esc(x.poids_g || "")}"><span class="aide">Sert à répartir le transport au poids</span></label>
-    <label>Prix de référence (F)<input name="prix_ref" inputmode="numeric" value="${esc(x.prix_ref || "")}"><span class="aide">Utilisé tant qu'aucun achat n'est saisi</span></label>
+    <label>Prix de référence <i class="unite-dv"></i><input name="prix_ref" inputmode="decimal" value="${esc(x.prix_ref_eur || x.prix_ref || "")}"><span class="aide" id="convK">Utilisé tant qu'aucun achat n'est saisi</span></label>
+    <label>Devise du prix<select name="devise_ref"><option value="FCFA">F CFA</option><option value="EUR" ${(ed ? !!x.prix_ref_eur : devisePref() === "EUR") ? "selected" : ""}>€ euro</option></select></label>
     <label>Alerte stock bas à<input name="seuil" inputmode="numeric" value="${esc(x.seuil || "")}"></label><label>Fournisseur habituel<input name="fournisseur" value="${esc(x.fournisseur || "")}"></label>
     <label class="large">Notes techniques<input name="notes" value="${esc(x.notes || "")}"></label></div>
     <div class="pied"><button type="button" class="ghost" data-fermer>Annuler</button><button class="vif">Enregistrer</button></div></form>`);
+  const fK = d.querySelector("#fK"), cK = () => { fK.querySelector(".unite-dv").textContent = fK.devise_ref.value === "EUR" ? "(€)" : "(F)"; const v = num(fK.prix_ref.value); $("convK").innerHTML = v ? convTexte(v, fK.devise_ref.value) : "Utilisé tant qu'aucun achat n'est saisi"; };
+  fK.addEventListener("input", cK); fK.addEventListener("change", cK); cK();
   d.querySelector("#fK").addEventListener("submit", async ev => { ev.preventDefault(); const fd = Object.fromEntries(new FormData(ev.target)), code = fd.code.trim().toUpperCase();
     if (!ed && COMP[code]) return toast("Cette référence existe déjà.", 1);
-    const o = { nom: fd.nom.trim(), categorie: fd.categorie, unite: fd.unite, poids_g: num(fd.poids_g) || 0, prix_ref: num(fd.prix_ref) || 0, seuil: num(fd.seuil) || 0, fournisseur: fd.fournisseur.trim(), notes: fd.notes.trim() };
+    const o = { nom: fd.nom.trim(), categorie: fd.categorie, unite: fd.unite, poids_g: num(fd.poids_g) || 0, prix_ref: Math.round((num(fd.prix_ref) || 0) * (fd.devise_ref === "EUR" ? taux() : 1)), prix_ref_eur: fd.devise_ref === "EUR" ? num(fd.prix_ref) || null : null, seuil: num(fd.seuil) || 0, fournisseur: fd.fournisseur.trim(), notes: fd.notes.trim() };
     await setDoc(doc(db, "composants", code), o); COMP[code] = { code, ...o }; fermer(); toast(o.nom + " enregistré."); afficher(); });
 }
 
@@ -1087,22 +1114,23 @@ const lignesFinance = (rows, col) => [["Date", "Catégorie", "Libellé", "Person
 function formFinance(col, r) {
   const e = !!r; r = r || { date: aujourdhui(), categorie: "", libelle: "", personne: MOI.nom, montant: "", devise: "FCFA", pays: "" };
   const cats = col === "depenses" ? CFG.categories_depenses : CFG.categories_apports;
-  const devise = r.montant_eur ? "EUR" : "FCFA", valeur = r.montant_eur || r.montant;
+  const devise = e ? (r.montant_eur ? "EUR" : "FCFA") : devisePref(), valeur = e ? (r.montant_eur || r.montant) : "";
   const d = fenetre(`<h2>${e ? "Modifier" : col === "depenses" ? "Nouvelle dépense" : "Nouvel apport d'associé"}</h2><form id="fF"><div class="champs" style="margin-top:14px">
     <label>Date<input name="date" type="date" value="${esc(r.date)}" required></label>
     <label>Catégorie<input name="categorie" list="lc" value="${esc(r.categorie)}" required><datalist id="lc">${cats.map(c => `<option value="${esc(c)}">`).join("")}</datalist></label>
     <label class="large">Libellé<input name="libelle" value="${esc(r.libelle)}" placeholder="${col === "depenses" ? "Achat coques + accessoires" : "Achat power bank case"}"></label>
     <label>${col === "depenses" ? "Payé par" : "Associé"}<input name="personne" list="la" value="${esc(r.personne)}" required><datalist id="la">${[...CFG.associes, "Caisse société"].map(a => `<option value="${esc(a)}">`).join("")}</datalist></label>
     <label>Montant<input name="valeur" inputmode="decimal" value="${esc(valeur)}" required></label>
-    <label>Devise<select name="devise"><option ${devise === "FCFA" ? "selected" : ""}>FCFA</option><option value="EUR" ${devise === "EUR" ? "selected" : ""}>€ (converti)</option></select></label>
+    <label>Devise<select name="devise"><option ${devise === "FCFA" ? "selected" : ""}>FCFA</option><option value="EUR" ${devise === "EUR" ? "selected" : ""}>€ euro</option></select></label>
     ${col === "depenses" ? `<label>Site d'achat<input name="site" value="${esc(r.site || "")}" placeholder="Aliexpress, Alibaba…"></label>` : ""}
     <label>Pays<input name="pays" value="${esc(r.pays || "")}"></label>
-  </div><p class="muted" id="conv"></p><div class="pied">${e ? `<button type="button" class="danger" id="bDel">${I("poubelle")} Supprimer</button>` : ""}<button type="button" class="ghost" data-fermer>Annuler</button><button class="vif">Enregistrer</button></div></form>`);
-  const f = d.querySelector("#fF"), conv = () => { const v = num(f.valeur.value) || 0; $("conv").textContent = f.devise.value === "EUR" ? `= ${F(v * CFG.taux)} (taux ${nf(CFG.taux, 3)})` : ""; };
+  </div><p class="conv-live" id="conv"></p><div class="pied">${e ? `<button type="button" class="danger" id="bDel">${I("poubelle")} Supprimer</button>` : ""}<button type="button" class="ghost" data-fermer>Annuler</button><button class="vif">Enregistrer</button></div></form>`);
+  const f = d.querySelector("#fF"), conv = () => { const v = num(f.valeur.value) || 0; $("conv").innerHTML = v ? convTexte(v, f.devise.value) + ` <span class="muted">· taux fixe 1 € = ${nf(taux(), 3)} F</span>` : ""; };
   f.addEventListener("input", conv); conv();
   if (e) d.querySelector("#bDel").onclick = async () => { if (!confirm("Supprimer cette ligne ?")) return; await deleteDoc(doc(db, col, r.id)); fermer(); toast("Ligne supprimée."); afficher(); };
   f.addEventListener("submit", async ev => {
     ev.preventDefault(); const fd = Object.fromEntries(new FormData(f)), v = num(fd.valeur); if (!v) return toast("Montant invalide.", 1);
+    retenirDevise(fd.devise);
     const o = { date: fd.date, categorie: fd.categorie.trim(), libelle: fd.libelle.trim(), personne: fd.personne.trim(), montant: Math.round(fd.devise === "EUR" ? v * CFG.taux : v), montant_eur: fd.devise === "EUR" ? v : null, pays: fd.pays.trim(), saisi_par: MOI.nom, saisi_le: new Date().toISOString() };
     if (col === "depenses") o.site = fd.site.trim();
     const base = e ? { ...r } : {}; delete base.id;

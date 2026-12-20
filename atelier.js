@@ -15,6 +15,17 @@ const MEM = (() => { try { return JSON.parse(localStorage.getItem("gb_mem") || "
 const garder = () => { try { localStorage.setItem("gb_mem", JSON.stringify(MEM)); } catch (e) {} };
 const cid = n => "C-" + String(n).padStart(5, "0");
 const num = v => { v = String(v ?? "").replace(",", ".").replace(/\s/g, ""); return v === "" || isNaN(v) ? null : +v; };
+
+// ---- Montants lisibles : 200000 -> « 200 000 » pendant la saisie (num() enleve les espaces)
+const espacer = v => { v = String(v ?? ""); const neg = /^\s*-/.test(v); v = v.replace(/[^\d.,]/g, ""); const i = v.search(/[.,]/);
+  const e = (i < 0 ? v : v.slice(0, i)).replace(/\B(?=(\d{3})+(?!\d))/g, " "), d = i < 0 ? "" : "," + v.slice(i + 1).replace(/[.,]/g, ""); return (neg ? "-" : "") + e + d; };
+const CHIFFRE = 'input[inputmode="numeric"]:not([data-brut]),input[inputmode="decimal"]:not([data-brut])';
+document.addEventListener("input", ev => { const x = ev.target; if (!x.matches?.(CHIFFRE)) return;
+  const avant = x.value.slice(0, x.selectionStart ?? x.value.length).replace(/[^\d.,-]/g, "").length, nv = espacer(x.value); if (nv === x.value) return;
+  x.value = nv; let p = 0, n = 0; while (p < nv.length && n < avant) { if (/[\d.,-]/.test(nv[p])) n++; p++; } try { x.setSelectionRange(p, p); } catch {} }, true);
+const espacerTout = r => r.querySelectorAll?.(CHIFFRE).forEach(x => { if (x !== document.activeElement && x.value) { const nv = espacer(x.value); if (nv !== x.value) x.value = nv; } });
+document.addEventListener("focusout", ev => { if (ev.target.matches?.(CHIFFRE) && ev.target.value) ev.target.value = espacer(ev.target.value); }, true);
+new MutationObserver(ms => ms.forEach(m => m.addedNodes.forEach(n => n.nodeType === 1 && espacerTout(n)))).observe(document.documentElement, { childList: true, subtree: true });
 const badge = g => `<span class="g g${g === "Rebut" ? "R" : esc(g)}">${g === "Rebut" ? "R" : esc(g)}</span>`;
 const tri = o => Object.values(o).sort((a, b) => (a.ordre || 0) - (b.ordre || 0) || a.code.localeCompare(b.code));
 const cleMois = d => d.slice(0, 7);
