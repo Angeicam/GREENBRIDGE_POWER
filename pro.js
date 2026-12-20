@@ -213,7 +213,11 @@ async function compterAttentes() {
 }
 // Images du site (dossier /produits) utilisees tant qu'aucune photo n'est ajoutee dans la fiche produit
 const IMG_SITE = ["ONLY", "MINI", "CORE", "PLUS", "ECO", "AFRIC", "PRO", "RECK", "WIRE", "WLESS", "TECH", "LAPP", "LAP", "WIFI", "LFP12", "V1", "V2", "V3"];
-async function photos() { if (PH) return PH; PH = {}; (await getDocs(collection(db, "photos"))).forEach(d => PH[d.id] = d.data().data); IMG_SITE.forEach(c => { if (!PH[c]) PH[c] = `/produits/${c}.jpg?v=1`; }); return PH; }
+async function photos() { if (PH) return PH; PH = {}; (await getDocs(collection(db, "photos"))).forEach(d => PH[d.id] = d.data().data); IMG_SITE.forEach(c => { if (!PH[c]) PH[c] = `/produits/${c}.jpg?v=1`; });
+  // produits crees avec un autre code : on retrouve la photo du site par le nom (GreenPro, GreenWireless, ...)
+  const NOMS = { greencore: "CORE", greenmini: "MINI", greenpro: "PRO", greenwireless: "WLESS", greenwire: "WIRE", greeneco: "ECO", greenplus: "PLUS", greenafrica: "AFRIC", greenreck: "RECK", greentech: "TECH", greenonly: "ONLY", greenwifi: "WIFI", greenlaptop: "LAP", greenlaptopplus: "LAPP" };
+  for (const p of Object.values(P)) { if (PH[p.code]) continue; const k = String(p.nom || "").toLowerCase().replace(/\+/g, "plus").normalize("NFD").replace(/[^a-z0-9]/g, ""); if (NOMS[k]) PH[p.code] = `/produits/${NOMS[k]}.jpg?v=1`; }
+  return PH; }
 
 // ---------- navigation ----------
 const PAGES = [
@@ -275,7 +279,7 @@ const actives = vs => vs.filter(v => v.statut !== "annulee");
 const aValider = v => v.validation === "a_valider" && v.statut !== "annulee";
 const comptees = vs => actives(vs).filter(v => v.validation !== "a_valider");
 const remiseDe = v => (v.lignes || []).reduce((s, l) => s + Math.max(0, ((+P[l.code]?.prix_vente || 0) - (+l.pu || 0)) * (+l.qte || 1)), 0);
-const puceValid = v => aValider(v) ? ' <span class="puce or">À valider</span>' : v.validation === "refusee" ? ' <span class="puce gris">Refusée</span>' : "";
+const puceValid = v => (aValider(v) ? ' <span class="puce or">À valider</span>' : v.validation === "refusee" ? ' <span class="puce gris">Refusée</span>' : "") + (v.antidatee ? ` <span class="puce bleu" title="Saisie le ${esc((v.saisie_le || v.le || "").slice(0, 10))}">Antidatée</span>` : "");
 let VALID = [], PRECO_N = 0, PRECO = null;
 const coutVente = v => (v.lignes || []).reduce((s, l) => s + (revient(l.code) ?? 0) * (l.qte || 1), 0);
 const sansCout = v => (v.lignes || []).some(l => revient(l.code) === null);
@@ -493,7 +497,7 @@ async function vPilotage() {
 }
 
 // =====================================================================  CAISSE
-let PANIER = [], MODE = null, filtreCat = "";
+let PANIER = [], MODE = null, filtreCat = "", DATE_V = "";
 async function vCaisse() {
   const ph = await photos(); const emps = CFG.emplacements; if (!emps.includes(MEM.emp)) MEM.emp = CFG.emplacement_defaut || emps[0];
   MODE = MODE || CFG.modes[0];
@@ -514,6 +518,7 @@ async function vCaisse() {
       <div class="modes" id="modes">${CFG.modes.map(m => `<button data-m="${esc(m)}" class="${m === MODE ? "on" : ""}">${esc(m)}</button>`).join("")}</div>
       <div class="champs" style="grid-template-columns:1fr 1fr;gap:10px">
         <label>Montant reçu<input id="recu" inputmode="numeric" placeholder="= total"></label>
+        <label>Date de la vente<input id="dv" type="date" value="${esc(DATE_V || aujourdhui())}" max="${aujourdhui()}"></label>
         <label>Pays<select id="pays">${CFG.pays.map(p => `<option ${p === (MEM.pays || CFG.pays[0]) ? "selected" : ""}>${esc(p)}</option>`).join("")}</select></label>
         <label>Client<input id="cli" placeholder="Nom (facultatif)" autocomplete="off" value="${esc(PRECO?.client?.nom || "")}"></label>
         <label>Téléphone<input id="tel" inputmode="tel" placeholder="Pour le reçu WhatsApp" autocomplete="off" value="${esc(PRECO?.client?.tel || "")}"></label>
@@ -535,6 +540,8 @@ async function vCaisse() {
   $("tuiles").addEventListener("click", e => { const t = e.target.closest("[data-p]"); if (t) ajouter(t.dataset.p); });
   $("modes").addEventListener("click", e => { const b = e.target.closest("[data-m]"); if (!b) return; MODE = b.dataset.m; $("modes").querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b)); });
   $("recu").oninput = dessinerPanier;
+  const marquerDate = () => { const x = $("dv"), ant = x.value && x.value !== aujourdhui(); x.style.borderColor = ant ? "var(--or)" : ""; x.style.background = ant ? "#FFF6E0" : ""; x.style.color = ant ? "#5A3D00" : ""; x.title = ant ? "Vente antidatée" : ""; };
+  $("dv").onchange = () => { if ($("dv").value > aujourdhui()) $("dv").value = aujourdhui(); DATE_V = $("dv").value === aujourdhui() ? "" : $("dv").value; marquerDate(); }; marquerDate();
   $("bVider").onclick = () => { PANIER = []; dessinerPanier(); };
   $("ser").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); ajouterSerie($("ser").value); } });
   $("bScan").onclick = () => scanner(s => ajouterSerie(s));
@@ -582,7 +589,8 @@ async function encaisser() {
   const cli = { nom: $("cli").value.trim(), tel: $("tel").value.trim() };
   if (reste > 0 && !cli.nom) return toast("Vente à crédit : indiquez le nom du client.", 1);
   $("bEnc").disabled = true;
-  const now = new Date(), date = aujourdhui(), aamm = date.slice(2, 4) + date.slice(5, 7), emp = MEM.emp;
+  const now = new Date(), auj = aujourdhui(), date = ($("dv")?.value && $("dv").value <= auj) ? $("dv").value : auj, aamm = auj.slice(2, 4) + auj.slice(5, 7), emp = MEM.emp;   // numero = mois de saisie (jamais de doublon)
+  if (date !== auj && !confirm(`Enregistrer cette vente à la date du ${dateFr(date)} ?`)) return;
   const lignes = PANIER.map(l => ({ code: l.code, nom: l.nom, qte: l.qte, pu: l.pu, serie: l.serie, garantie_mois: l.garantie_mois }));
   try {
     const v = await runTransaction(db, async tx => {
@@ -594,7 +602,7 @@ async function encaisser() {
       if (pre) { const ps = await tx.get(doc(db, "precommandes", pre.id)); if (!ps.exists() || ps.data().statut !== "attente") throw new Error("la précommande " + pre.num + " n'est plus en attente."); }
       const v = { num: id, date, le: now.toISOString(), vendeur: MOI.nom, vendeur_uid: MOI.uid, emplacement: emp, pays: $("pays").value, client: cli, lignes, total: tot,
         paiements: [...(pre ? (pre.acomptes || []).map(a => ({ ...a, acompte: true })) : []), ...(nouveau > 0 ? [{ le: now.toISOString(), mode: MODE, montant: nouveau, recu: r ?? nouveau, par: MOI.nom }] : [])], paye, reste, statut: reste > 0 ? "credit" : "payee", source: pre ? "precommande" : "caisse",
-        ...(pre ? { precommande: pre.id } : {}), remise: lignes.reduce((s, l) => s + Math.max(0, ((+P[l.code]?.prix_vente || 0) - l.pu) * l.qte), 0),
+        ...(pre ? { precommande: pre.id } : {}), ...(date !== auj ? { antidatee: true, saisie_le: now.toISOString() } : {}), remise: lignes.reduce((s, l) => s + Math.max(0, ((+P[l.code]?.prix_vente || 0) - l.pu) * l.qte), 0),
         validation: MOI.admin ? "validee" : "a_valider", ...(MOI.admin ? { validee_par: MOI.nom, validee_le: now.toISOString() } : {}) };
       if (pre) tx.update(doc(db, "precommandes", pre.id), { statut: "livree", vente: id, livree_le: now.toISOString(), livree_par: MOI.nom });
       tx.set(cr, { aamm, n }); tx.set(doc(db, "ventes", id), v);
@@ -645,7 +653,7 @@ function htmlTicket(v) {
   const rendu = v.paiements?.[0] && v.paiements[0].recu > v.paiements[0].montant ? v.paiements[0].recu - v.paiements[0].montant : 0;
   const tv = assujettiTVA() ? tvaDe(v.total) : null;
   return `<div class="ticket">${enteteLegal(true)}<hr>
-  <div>Reçu <b>${esc(v.num)}</b></div><div>${new Date(v.le || v.date).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" })} · ${esc(v.vendeur)}</div>${v.client?.nom ? `<div>Client : ${esc(v.client.nom)}</div>` : ""}<hr>
+  <div>Reçu <b>${esc(v.num)}</b></div><div>${v.le && v.le.slice(0, 10) === v.date ? new Date(v.le).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" }) : new Date(v.date + "T12:00").toLocaleDateString("fr-FR")} · ${esc(v.vendeur)}</div>${v.client?.nom ? `<div>Client : ${esc(v.client.nom)}</div>` : ""}<hr>
   <table style="width:100%">${v.lignes.map(l => `<tr><td colspan="2">${esc(l.nom)}${l.serie ? `<br>N° ${esc(l.serie)}` : ""}</td></tr><tr><td>${l.qte} × ${nf(l.pu)}</td><td class="r">${nf(l.qte * l.pu)}</td></tr>`).join("")}</table><hr>
   <table style="width:100%">${tv ? `<tr><td>Total HT</td><td class="r">${nf(tv.ht)}</td></tr><tr><td>TVA ${tv.taux} %</td><td class="r">${nf(tv.tva)}</td></tr>` : ""}<tr><td class="gt">TOTAL${tv ? " TTC" : ""}</td><td class="r gt">${nf(v.total)} F</td></tr>
   ${(v.paiements || []).map(p => `<tr><td>${p.acompte ? "Acompte · " : ""}${esc(p.mode)}</td><td class="r">${nf(p.recu ?? p.montant)}</td></tr>`).join("")}
@@ -690,7 +698,7 @@ async function vVentes() {
   V.innerHTML = entete("Ventes", "Toutes les ventes de la caisse et l'historique importé.", `<button class="ghost" id="bX">${I("dl")} Excel</button><a class="btn vif" href="#/caisse">${I("plus")} Nouvelle vente</a>`) +
   (MOI.admin && VALID.length ? `<div class="card" style="margin-bottom:16px;border:2px solid var(--or)"><div class="h">Ventes à valider <small>${VALID.length} · ${F(VALID.reduce((s, v) => s + v.total, 0))}</small><button class="vif petit" id="bToutVal">${I("ok")} Tout valider</button></div>
     <p class="muted" style="margin:0 0 10px">Saisies par l'équipe : le stock a déjà bougé et le client a son reçu, mais elles n'entrent dans le chiffre d'affaires et les rapports qu'après votre validation. Vérifiez surtout les <b>remises</b> et les <b>crédits</b>.</p>
-    <div class="scroll"><table><tbody>${VALID.sort((a, b) => (a.le || a.date).localeCompare(b.le || b.date)).map(v => `<tr><td><a href="#/vente/${esc(v.id)}"><b>${esc(v.num)}</b></a><br><span class="muted">${dateFr(v.date)} · ${esc(v.vendeur || "")}</span></td><td style="white-space:normal">${esc(v.lignes.map(l => (l.qte > 1 ? l.qte + " × " : "") + l.nom).join(", "))}${v.client?.nom ? `<br><span class="muted">${esc(v.client.nom)}</span>` : ""}</td><td>${puceStatut(v.statut)}${remiseDe(v) > 0 ? ` <span class="puce or">Remise ${F(remiseDe(v))}</span>` : ""}</td><td class="d"><b>${F(v.total)}</b></td><td class="d" style="white-space:nowrap"><button class="vif petit" data-val="${esc(v.id)}">Valider</button> <a class="btn ghost petit" href="#/vente/${esc(v.id)}">Voir</a></td></tr>`).join("")}</tbody></table></div></div>` : "") +
+    <div class="scroll"><table><tbody>${VALID.sort((a, b) => (a.le || a.date).localeCompare(b.le || b.date)).map(v => `<tr><td><a href="#/vente/${esc(v.id)}"><b>${esc(v.num)}</b></a><br><span class="muted">${dateFr(v.date)} · ${esc(v.vendeur || "")}</span></td><td style="white-space:normal">${esc(v.lignes.map(l => (l.qte > 1 ? l.qte + " × " : "") + l.nom).join(", "))}${v.client?.nom ? `<br><span class="muted">${esc(v.client.nom)}</span>` : ""}</td><td>${puceStatut(v.statut)}${remiseDe(v) > 0 ? ` <span class="puce or">Remise ${F(remiseDe(v))}</span>` : ""}${v.antidatee ? ` <span class="puce bleu">Antidatée</span>` : ""}</td><td class="d"><b>${F(v.total)}</b></td><td class="d" style="white-space:nowrap"><button class="vif petit" data-val="${esc(v.id)}">Valider</button> <a class="btn ghost petit" href="#/vente/${esc(v.id)}">Voir</a></td></tr>`).join("")}</tbody></table></div></div>` : "") +
   `<div class="card"><div class="filtres">
     <label>Rechercher<input id="q" value="${esc(fV.q)}" placeholder="N° de vente, client, produit, n° de série…"></label>
     <label>Mois<select id="fm"><option value="tout" ${fV.mois === "tout" ? "selected" : ""}>Tout l'historique</option>${moisOpt.map(m => `<option value="${m}" ${fV.mois === m ? "selected" : ""}>${moisDe(m)}</option>`).join("")}</select></label>
