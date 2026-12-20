@@ -67,9 +67,15 @@ onAuthStateChanged(auth, async user => {
   const pk = serie(new URLSearchParams(location.search).get("pack"));        // arrivee depuis un scan de QR
   if (pk) history.replaceState(null, "", location.pathname + "#/pack/" + pk.serie);
   try {
-    await chargerCatalogue();
     const pr = await getDoc(doc(db, "profils", user.uid));
-    MOI = { uid: user.uid, email: user.email, nom: pr.exists() && pr.data().nom ? pr.data().nom : user.email.split("@")[0] };
+    MOI = { uid: user.uid, email: user.email, nom: pr.exists() && pr.data().nom ? pr.data().nom : user.email.split("@")[0], role: pr.exists() ? pr.data().role || "" : "" };
+    if (!["associe", "technicien"].includes(MOI.role)) {
+      if (!pr.exists()) { try { await setDoc(doc(db, "profils", user.uid), { nom: MOI.nom, email: user.email, role: "" }); } catch (e) {} }
+      $("menu").innerHTML = "";
+      V.innerHTML = `<div class="card" style="max-width:560px;margin:10vh auto;text-align:center"><h1 style="margin-bottom:10px">Accès à l'atelier en attente</h1><p>Le compte <b>${esc(user.email)}</b> n'a pas encore le rôle Technicien ou Associé.</p><p class="muted">Un associé l'attribue dans GreenBridge Pro › Réglages › Équipe. Premier lancement : ouvrez d'abord GreenBridge Pro.</p><p><a class="btn vif" href="/pro.html">Ouvrir GreenBridge Pro</a> <button class="ghost" onclick="location.reload()">Actualiser</button></p></div>`;
+      return;
+    }
+    await chargerCatalogue();
   } catch (e) { V.innerHTML = `<div class="card"><b>Connexion à la base impossible.</b><p class="muted">${esc(e.message)}</p></div>`; return; }
   $("avatar").textContent = MOI.nom.slice(0, 1).toUpperCase(); $("moiNom").textContent = MOI.nom; $("moiMail").textContent = user.email;
   afficher();
@@ -83,13 +89,17 @@ async function chargerCatalogue() {
   P = {}; ps.forEach(d => P[d.id] = { code: d.id, ...d.data() });
   F = {}; fs.forEach(d => F[d.id] = { code: d.id, ...d.data() });
   L = {}; ls.forEach(d => L[d.id] = { code: d.id, ...d.data() });
+  try { const c = await getDoc(doc(db, "config", "societe")); EMP_DEF = c.exists() && c.data().emplacement_defaut || EMP_DEF; } catch (e) {}
+  if (MOI.role === "associe") { try { (await getDocs(collection(db, "couts_lots"))).forEach(d => { if (L[d.id]) L[d.id].prix = d.data().prix; }); } catch (e) {} }
 }
+let EMP_DEF = "Boutique Abatta";
 
 // ---------- navigation ----------
 const PAGES = [["accueil", "Accueil"], ["lots", "Lots"], ["tester", "Tester"], ["monter", "Monter"], ["packs", "Packs"], ["rapports", "Rapports"], ["reglages", "Réglages"]];
 let rapportDu = null;
 function menu(actif) {
-  $("menu").innerHTML = PAGES.map(([k, n]) => `<a href="#/${k}" class="${k === actif ? "on" : ""}">${I(k)}<span>${n}</span>${k === "rapports" && rapportDu ? '<b class="pastille">1</b>' : ""}</a>`).join("");
+  $("menu").innerHTML = PAGES.map(([k, n]) => `<a href="#/${k}" class="${k === actif ? "on" : ""}">${I(k)}<span>${n}</span>${k === "rapports" && rapportDu ? '<b class="pastille">1</b>' : ""}</a>`).join("")
+    + `<div style="height:1px;background:rgba(255,255,255,.08);margin:8px 6px"></div><a href="/pro.html">${I("packs")}<span>GreenBridge Pro</span></a>`;
 }
 window.addEventListener("hashchange", afficher);
 async function afficher() {
@@ -196,7 +206,7 @@ function formLot(l) {
     <label>Quantité reçue<input name="quantite" inputmode="numeric" value="${esc(l.quantite ?? "")}" required></label>
     <label>Date de réception<input name="recu_le" type="date" value="${esc(l.recu_le || "")}"></label>
     <label>Fournisseur<input name="fournisseur" value="${esc(l.fournisseur || "")}"></label>
-    <label>Prix unitaire (FCFA)<input name="prix" inputmode="numeric" value="${esc(l.prix ?? "")}"><span class="aide">Facultatif, pour les rapports</span></label>
+    ${MOI.role === "associe" ? `<label>Prix unitaire (FCFA)<input name="prix" inputmode="numeric" value="${esc(l.prix ?? "")}"><span class="aide">Visible par les associés seulement</span></label>` : ""}
     <label>Courant de décharge du test (mA)<input name="courant_test" inputmode="numeric" value="${esc(l.courant_test ?? "")}" required><span class="aide">Le même pour tout le lot : il change la capacité mesurée</span></label>
     <label>Appareil de test<input name="appareil" value="${esc(l.appareil || "")}"></label>
     <label class="large">Notes<textarea name="notes" rows="2">${esc(l.notes || "")}</textarea></label>
@@ -204,15 +214,17 @@ function formLot(l) {
   c.querySelector("#fLot").addEventListener("submit", async ev => {
     ev.preventDefault(); const fd = new FormData(ev.target), d = Object.fromEntries(fd);
     for (const k of ["cap_nominale", "quantite", "prix", "courant_test"]) d[k] = num(d[k]);
+    const prixLot = d.prix; delete d.prix;
     if (!d.cap_nominale || !d.quantite || !d.courant_test) return toast("Capacité, quantité et courant de test sont obligatoires.", 1);
     Object.assign(MEM, { format: d.format, courant: d.courant_test, appareil: d.appareil }); garder();
     $("bLot").disabled = true;
     try {
       if (e) {
         await updateDoc(doc(db, "lots", l.code), d);
+        if (MOI.role === "associe") await setDoc(doc(db, "couts_lots", l.code), { prix: prixLot });
         const cs = await cellulesDuLot(l.code), b = writeBatch(db);       // les cellules du lot suivent les corrections
         for (const x of cs) b.update(doc(db, "cellules", x.id), { format: d.format, marque: d.marque, reference: d.reference, cap_nominale: d.cap_nominale, courant_test: d.courant_test, appareil: d.appareil });
-        await b.commit(); L[l.code] = { ...l, ...d }; fermer(); toast("Lot " + l.code + " modifié."); afficher();
+        await b.commit(); L[l.code] = { ...l, ...d, prix: prixLot }; fermer(); toast("Lot " + l.code + " modifié."); afficher();
       } else {
         const aamm = aujourdhui().slice(2, 4) + aujourdhui().slice(5, 7);
         const code = await runTransaction(db, async tx => {
@@ -220,7 +232,8 @@ function formLot(l) {
           const code = "L-" + aamm + "-" + String(n).padStart(2, "0");
           tx.set(r, { aamm, n }); tx.set(doc(db, "lots", code), { ...d, clos: false, cree_par: MOI.nom, cree_le: new Date().toISOString() }); return code;
         });
-        L[code] = { code, ...d, clos: false, cree_par: MOI.nom, cree_le: new Date().toISOString() };
+        L[code] = { code, ...d, prix: prixLot, clos: false, cree_par: MOI.nom, cree_le: new Date().toISOString() };
+        if (MOI.role === "associe" && prixLot) await setDoc(doc(db, "couts_lots", code), { prix: prixLot });
         MEM.lot = code; garder(); fermer(); toast("Lot " + code + " créé."); go("#/tester/" + code);
       }
     } catch (err) { toast("Échec : " + err.message, 1); $("bLot").disabled = false; }
@@ -440,10 +453,14 @@ async function vPack(id) {
     try {
       await runTransaction(db, async tx => {
         const ajout = tout.filter(x => !cs.some(y => y.id === x.id)), snaps = await Promise.all(ajout.map(x => tx.get(doc(db, "cellules", x.id))));
+        const vendu = Object.values(P).find(x => x.lien_atelier === u.modele && x.en_vente !== false), codeStock = vendu ? vendu.code : u.modele;
+        const stk = !p ? await tx.get(doc(db, "stocks", codeStock)) : null;
         for (const s of snaps) if (!s.exists() || s.data().pack) throw new Error((s.id || "") + " vient d'être prise dans un autre pack. Rechargez la page.");
         tx.set(doc(db, "packs", u.serie), { modele: u.modele, carte: $("carte").value.trim(), technicien: $("tech").value.trim(), notes: $("notes").value.trim(), statut: $("statut").value,
-          monte_le: monte, modifie_le: now, cree_le: p?.cree_le || now, sav: p?.sav || [] });
+          monte_le: monte, modifie_le: now, cree_le: p?.cree_le || now, sav: p?.sav || [], vendu_le: p?.vendu_le || null, vente: p?.vente || null });
         tx.set(doc(db, "packs_public", u.serie), { modele: u.modele, monte_le: monte });
+        if (stk) { const q = { ...(stk.exists() ? stk.data().q || {} : {}) }; q[EMP_DEF] = (q[EMP_DEF] || 0) + 1; tx.set(stk.ref, { q });
+          tx.set(doc(db, "mouvements", "AT-" + u.serie), { date: monte, le: now, code: codeStock, emplacement: EMP_DEF, qte: 1, type: "atelier", ref: u.serie, par: $("tech").value.trim() }); }
         const pos = {}; tout.forEach(x => { pos[x.groupe] = (pos[x.groupe] || 0) + 1; });
         const cpt = {}; for (const x of [...tout].sort((a, b) => a.groupe - b.groupe)) { cpt[x.groupe] = (cpt[x.groupe] || 0) + 1; x.position = x.groupe * c.p + cpt[x.groupe]; }
         for (const x of ajout) tx.update(doc(db, "cellules", x.id), { pack: u.serie, groupe: x.groupe, position: x.position });
@@ -625,6 +642,7 @@ async function vRapports(arg) {
 
 // =====================================================================  REGLAGES
 let ongletR = "produits";
+const ongletsR = () => MOI.role === "associe" ? [["produits", "Produits"], ["formats", "Formats et seuils"], ["profil", "Mon profil"]] : [["formats", "Formats et seuils"], ["profil", "Mon profil"]];
 async function reduirePhoto(fichier) {
   const img = await createImageBitmap(fichier);
   for (const hmax of [700, 560, 440]) {
@@ -637,9 +655,10 @@ async function reduirePhoto(fichier) {
   throw new Error("photo trop lourde");
 }
 async function vReglages() {
+  if (MOI.role !== "associe" && ongletR === "produits") ongletR = "formats";
   const ph = {}; if (ongletR === "produits") (await getDocs(collection(db, "photos"))).forEach(d => ph[d.id] = d.data().data);
   V.innerHTML = entete("Réglages", "Produits, formats de cellules, seuils de tri et profil.") +
-  `<div class="onglets">${[["produits", "Produits"], ["formats", "Formats et seuils"], ["profil", "Mon profil"]].map(([k, t]) => `<button data-o="${k}" class="${ongletR === k ? "on" : ""}">${t}</button>`).join("")}</div><div id="reg"></div>`;
+  `<div class="onglets">${ongletsR().map(([k, t]) => `<button data-o="${k}" class="${ongletR === k ? "on" : ""}">${t}</button>`).join("")}</div><div id="reg"></div>`;
   V.querySelectorAll("[data-o]").forEach(b => b.onclick = () => { ongletR = b.dataset.o; afficher(); });
   const R = $("reg");
   if (ongletR === "produits") {
@@ -666,7 +685,7 @@ async function vReglages() {
       <label class="large">E-mail<input value="${esc(MOI.email)}" disabled></label></div>
       <div class="pied" style="display:flex;justify-content:flex-end;margin-top:16px"><button>Enregistrer</button></div>
       <p class="muted" style="margin:16px 0 0">Ajouter un technicien : console Firebase › Authentication › Ajouter un utilisateur. Il choisit ensuite son nom ici.</p></form>`;
-    $("fProf").addEventListener("submit", async e => { e.preventDefault(); const nom = new FormData(e.target).get("nom").trim(); await setDoc(doc(db, "profils", MOI.uid), { nom, email: MOI.email });
+    $("fProf").addEventListener("submit", async e => { e.preventDefault(); const nom = new FormData(e.target).get("nom").trim(); await setDoc(doc(db, "profils", MOI.uid), { nom, email: MOI.email }, { merge: true });
       MOI.nom = nom; $("moiNom").textContent = nom; $("avatar").textContent = nom.slice(0, 1).toUpperCase(); toast("Profil enregistré."); });
   }
 }
