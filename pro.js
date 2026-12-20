@@ -41,7 +41,7 @@ const nouvelId = p => p + Date.now().toString(36).toUpperCase() + Math.random().
 // coût rendu d'une ligne d'achat = prix unitaire converti + frais locaux / unité + part du transport de son envoi
 // prix d'achat unitaire d'un article = moyenne PONDÉRÉE par les quantités de ses coûts rendus
 // prix de revient d'un produit = achat du produit / kit (s'il est acheté) + Σ composants de la nomenclature + main d'œuvre + autres
-const CATS_COMP = ["Cellules", "Électronique", "Boîtiers", "Connectique et câbles", "Emballage et étiquettes", "Batteries et BMS", "Solaire et onduleurs", "Consommables", "Autre"];
+const CATS_COMP = ["Cellules", "Électronique", "Boîtiers", "Impression 3D", "Connectique et câbles", "Emballage et étiquettes", "Batteries et BMS", "Solaire et onduleurs", "Consommables", "Autre"];
 const MODES_ENVOI = ["Avion", "Bateau", "Route", "Coursier express", "Bagage accompagné"];
 const BASES = { poids: "au poids", valeur: "à la valeur", quantite: "à la quantité" };
 const FRAIS_ENVOI = ["Fret", "Douane et taxes", "Transit / dédouanement", "Assurance", "Transport local", "Autre"];
@@ -248,6 +248,14 @@ function gDonut(parts, centre = "") {      // parts: [[nom, valeur]]
 const jauge = (v, obj, txt) => { const p = obj ? v / obj * 100 : 0, c = p >= 100 ? "var(--A)" : p >= 70 ? "var(--B)" : "var(--R)";
   return `<div style="margin-bottom:12px"><div style="display:flex;justify-content:space-between;gap:10px;font-size:14px;margin-bottom:5px"><span>${txt}</span><b style="color:${c}">${obj ? nf(p) + " %" : "—"}</b></div><div class="barre" style="height:10px"><i style="width:${Math.min(100, p)}%;background:${c}"></i></div></div>`; };
 
+// ---------- premier usage : importer les fichiers Excel en un clic
+const bandeauImport = () => A() && !ACH.length ? `<div class="card" id="bandeau" style="margin-bottom:16px;border:2px solid var(--energie);background:#F1FBF5">
+  <div class="h" style="font-size:20px">${I("dl")} Vos données Excel ne sont pas encore dans GreenBridge Pro</div>
+  <p style="margin:0 0 14px">Un seul fichier suffit : <b>IMPORTER_DANS_PRO.json</b> (dans le dossier « 2_a_garder_sur_votre_ordinateur » du zip). Il contient, déjà nettoyés : vos produits et prix de vente, <b>tous vos prix d'achat mois par mois</b>, les cellules 18650 et LiFePO4, BMS, câbles, filaments, la nomenclature, les envois, les 123 ventes, les apports et les dépenses.</p>
+  <label class="btn vif" style="cursor:pointer;min-height:54px;font-size:16px">${I("dl")} Choisir le fichier et importer<input type="file" id="fjB" accept=".json,application/json" hidden></label> <span id="resB" class="muted" style="margin-left:10px"></span></div>` : "";
+function brancherImport() { const x = $("fjB"); if (!x) return; x.onchange = async () => { const f = x.files[0]; if (!f) return; $("resB").textContent = "Import en cours…";
+  try { const n = await importer(JSON.parse(await f.text())); await chargerBase(); toast(`Import terminé : ${n.x} lignes d'achat, ${n.k} composants, ${n.v} ventes.`); afficher(); } catch (e) { $("resB").innerHTML = `<b class="neg">Échec :</b> ${esc(e.message)}`; } }; }
+
 // =====================================================================  TABLEAU DE BORD (associes)
 async function vAccueil(arg) {
   const cur = cleMois(aujourdhui()), k = /^\d{4}-\d{2}$/.test(arg) ? arg : cur;
@@ -291,7 +299,7 @@ async function vAccueil(arg) {
   if (alertes.length) phr.push(`<b class="neg">Stock bas :</b> ${alertes.map(p => esc(p.nom) + " (" + stockDe(p.code) + ")").join(", ")}.`);
   if (mpL.some(([, x]) => x.sans) || vm.some(sansCout)) phr.push(`<span class="muted">Certains produits vendus n'ont pas de prix d'achat : leur marge n'est pas comptée (Produits et marges).</span>`);
 
-  V.innerHTML = entete("Tableau de bord", "Résumé, objectifs et graphiques. Montants en francs CFA.",
+  V.innerHTML = bandeauImport() + entete("Tableau de bord", "Résumé, objectifs et graphiques. Montants en francs CFA.",
     `<select id="selM" style="width:auto">${moisOpt.map(m => `<option value="${m}" ${m === k ? "selected" : ""}>${moisDe(m)}</option>`).join("")}</select><a class="btn vif" href="#/caisse">${I("caisse")} Caisse</a>`) +
   (rapportDu ? `<div class="alerte info" style="margin:0 0 16px">${I("rapports")}<div>Le rapport financier de <b>${moisDe(rapportDu)}</b> doit être téléchargé. <a href="#/rapports"><b>Ouvrir les rapports</b></a></div></div>` : "") +
   `<div class="grille" style="grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:16px;margin-bottom:16px" id="g1">
@@ -322,6 +330,7 @@ async function vAccueil(arg) {
   </div>`;
   if (matchMedia("(max-width:1100px)").matches) $("g1").style.gridTemplateColumns = "1fr";
   $("selM").onchange = e => go("#/accueil/" + e.target.value);
+  brancherImport();
 }
 
 // =====================================================================  CAISSE
@@ -614,7 +623,8 @@ async function vAchats(arg) {
   const tabs = [["commandes", "Commandes"], ["envois", "Envois et transport"], ["composants", "Composants et stock"], ["prix", "Prix unitaires"]];
   V.innerHTML = entete("Achats", "Commandes fournisseurs, transport réparti au poids, à la valeur ou à la quantité, et prix unitaires rendus Abidjan de chaque article.",
     `<button class="ghost" id="bX">${I("dl")} Excel</button><button class="ghost" id="bNE">${I("transfert")} Nouvel envoi</button><button class="vif" id="bNC">${I("plus")} Nouvelle commande</button>`) +
-    `<div class="onglets">${tabs.map(([k, t]) => `<button data-o="${k}" class="${ongletA === k ? "on" : ""}">${t}</button>`).join("")}</div><div id="za"></div>`;
+    bandeauImport() + `<div class="onglets">${tabs.map(([k, t]) => `<button data-o="${k}" class="${ongletA === k ? "on" : ""}">${t}</button>`).join("")}</div><div id="za"></div>`;
+  brancherImport();
   V.querySelectorAll("[data-o]").forEach(b => b.onclick = () => go("#/achats/" + b.dataset.o));
   $("bNC").onclick = () => formCommande(); $("bNE").onclick = () => formEnvoi();
   $("bX").onclick = exportAchats;
@@ -637,7 +647,7 @@ async function vAchats(arg) {
       ${E.length ? `<div class="grille g3">${E.map(e => { const L = ACH.filter(a => a.envoi === e.id), kg = L.reduce((s, a) => s + (a.qte || 0) * poidsLigne(a), 0) / 1000, fr = fraisEnvoi(e);
         return `<div class="card lot" data-e="${esc(e.id)}"><div class="haut"><div><div class="code">${esc(e.ref || e.id)}</div><h3 style="margin-top:6px">${esc(e.mode)}${e.transporteur ? " · " + esc(e.transporteur) : ""}</h3></div><span class="puce ${STAT_ENV[e.statut]?.[1] || ""}">${STAT_ENV[e.statut]?.[0] || ""}</span></div>
           <div class="infos"><span>Départ <b>${dateFr(e.depart)}</b></span><span>Arrivée <b>${dateFr(e.arrivee)}</b></span><span><b>${L.length}</b> ligne${L.length > 1 ? "s" : ""}</span><span><b>${nf(kg, 1)}</b> kg</span><span>Réparti <b>${BASES[e.base] || ""}</b></span></div>
-          <div class="analyse" style="margin:0"><div><b>${F(fr)}</b><span>Frais totaux</span></div><div><b>${kg ? F(fr / kg) : "—"}</b><span>par kg</span></div></div></div>`; }).join("")}</div>`
+          <div class="analyse" style="margin:0"><div><b>${F(fr)}</b><span>Frais totaux</span></div><div><b>${kg ? F(fr / kg) : "—"}</b><span>par kg</span></div></div>${e.note && !L.length ? `<p class="muted" style="margin:0;font-size:12px">${esc(e.note)}</p>` : ""}</div>`; }).join("")}</div>`
       : `<div class="card">${vide("transfert", "Aucun envoi", "Créez un envoi pour chaque colis ou conteneur : ses frais seront répartis sur les articles transportés.")}</div>`}`;
     Z.querySelectorAll("[data-e]").forEach(b => b.onclick = () => formEnvoi(ENV[b.dataset.e]));
   }
@@ -1106,12 +1116,12 @@ async function vReglages(arg) {
   }
   if (ongletR === "import") {
     R.innerHTML = `<div class="card" style="max-width:760px"><div class="h">Importer l'historique de vos fichiers Excel</div>
-      <p>Choisissez le fichier <b>historique_greenbridge.json</b> fourni avec le site. Il contient, déjà nettoyés :</p>
+      <p>Choisissez le fichier <b>IMPORTER_DANS_PRO.json</b> fourni avec le site. Il contient, déjà nettoyés :</p>
       <ul style="line-height:1.8"><li>les <b>16 produits</b> et leurs prix (onglet « Prix de Ventes »)</li><li>les <b>prix d'achat unitaires mois par mois</b> (onglet « Achats produits »)</li><li>vos <b>objectifs</b>, les <b>composants</b> de votre nomenclature (CMP-01 à CMP-43 + cellules) et la composition de chaque produit (fichier « Déploiement 2027 »)</li><li>les <b>123 ventes</b> de mars à octobre 2026 (« données_ventes »)</li><li>les <b>46 apports</b> des associés et les <b>52 dépenses</b> (« Synthèse financière »)</li></ul>
       <p class="muted">Vous pouvez l'importer plusieurs fois sans créer de doublons. Les produits déjà modifiés dans le site gardent leur photo.</p>
       <label>Fichier<input type="file" id="fj" accept=".json,application/json"></label><p id="res" class="muted"></p></div>`;
     $("fj").onchange = async () => { const f = $("fj").files[0]; if (!f) return; $("res").textContent = "Import en cours…";
-      try { const n = await importer(JSON.parse(await f.text())); $("res").innerHTML = `<b style="color:var(--A)">Import terminé :</b> ${n.p} produits, ${n.x} prix d'achat, ${n.v} ventes, ${n.a} apports, ${n.d} dépenses.`; await chargerBase(); }
+      try { const n = await importer(JSON.parse(await f.text())); $("res").innerHTML = `<b style="color:var(--A)">Import terminé :</b> ${n.p} produits, ${n.k} composants, ${n.x} lignes d'achat, ${n.e} envois, ${n.v} ventes, ${n.a} apports, ${n.d} dépenses.`; await chargerBase(); }
       catch (e) { $("res").innerHTML = `<b class="neg">Échec :</b> ${esc(e.message)}`; } };
   }
 }
@@ -1127,12 +1137,14 @@ async function importer(J) {
   J.depenses.forEach((a, i) => ops.push([doc(db, "depenses", "HD-" + String(i + 1).padStart(4, "0")), { ...a, montant_eur: a.montant_eur || null, source: "import" }, false]));
   for (const k of (J.composants || [])) if (!COMP[k.code]) ops.push([doc(db, "composants", k.code), { nom: k.nom, categorie: k.categorie, unite: k.unite, poids_g: k.poids_g || 0, prix_ref: k.prix_ref || 0, seuil: 0, fournisseur: "", notes: k.notes || "" }, false]);
   for (const [c, n] of Object.entries(J.nomenclatures || {})) if (!NOM[c]) ops.push([doc(db, "nomenclatures", c), n, false]);
-  (J.achats || []).forEach((a, i) => ops.push([doc(db, "achats", "HX-" + String(i + 1).padStart(4, "0")), { type: a.type || "produit", groupe: "XL-" + a.date, fournisseur: "Excel (" + moisDe(a.date.slice(0, 7)) + ")", date: a.date, code: a.code, nom: a.nom, qte: a.qte ?? null, pu: a.pu_eur, devise: "EUR", taux: CFG.taux, frais_u: 0,
+  (J.achats || []).forEach((a, i) => ops.push([doc(db, "achats", "HX-" + String(i + 1).padStart(4, "0")), { type: a.type || "produit", groupe: "XL-" + a.date + (a.fournisseur ? "-" + a.fournisseur.length : ""), fournisseur: a.fournisseur || "Excel « Achats produits » (" + moisDe(a.date.slice(0, 7)) + ")", date: a.date, code: a.code, nom: a.nom, qte: a.qte ?? null, pu: a.pu_eur, devise: "EUR", taux: CFG.taux, frais_u: 0,
     cout_u: Math.round(a.pu_eur * CFG.taux * 100) / 100, site: "Aliexpress", payeur: "", note: "Excel « Achats produits » : livraison mutualisée incluse", source: "import" }, true]));
+  (J.envois || []).forEach((e, i) => ops.push([doc(db, "envois", "HE-" + String(i + 1).padStart(3, "0")), { ref: e.ref, mode: e.mode, transporteur: "", statut: "arrive", depart: e.depart, arrivee: e.arrivee, base: "poids",
+    frais: [{ libelle: "Fret", montant: e.montant_eur, devise: "EUR" }], note: "Importé de la Synthèse financière (payé par " + e.payeur + "). Cochez les articles transportés pour répartir ses frais.", source: "import" }, true]));
   if (J.objectifs && !(await getDoc(doc(db, "config", "objectifs"))).exists()) ops.push([doc(db, "config", "objectifs"), { ca_mensuel: J.objectifs.ca_mensuel, marge_pct: J.objectifs.marge_pct, produits: J.objectifs.produits }, false]);
   for (let i = 0; i < ops.length; i += 400) { const b = writeBatch(db); for (const [r, d, m] of ops.slice(i, i + 400)) m ? b.set(r, d, { merge: true }) : b.set(r, d); await b.commit(); }
   await setDoc(doc(db, "config", "societe"), { associes: CFG.associes, emplacements: CFG.emplacements }, { merge: true });
-  return { p: J.produits.length, v: J.ventes.length, a: J.apports.length, d: J.depenses.length, x: (J.achats || []).length };
+  return { p: J.produits.length, v: J.ventes.length, a: J.apports.length, d: J.depenses.length, x: (J.achats || []).length, k: (J.composants || []).length, e: (J.envois || []).length };
 }
 
 // ---------- scanner QR (camera) ----------
