@@ -56,7 +56,9 @@ const CATS_COMP = ["Cellules", "Électronique", "Boîtiers", "Impression 3D", "C
 const MODES_ENVOI = ["Avion", "Bateau", "Route", "Coursier express", "Bagage accompagné"];
 const BASES = { poids: "au poids", valeur: "à la valeur", quantite: "à la quantité" };
 const FRAIS_ENVOI = ["Fret", "Douane et taxes", "Transit / dédouanement", "Assurance", "Transport local", "Autre"];
-const MODE_ACHAT = { pondere: "moyenne pondérée par les quantités", simple: "moyenne simple : quantités à compléter", manuel: "prix de référence saisi", aucun: "aucun prix" };
+const MODE_ACHAT = { pondere: "achats du mois, moyenne pondérée par les quantités", simple: "achats du mois, moyenne simple (quantités à compléter)", manuel: "prix saisi à la main, valable à partir de sa date", reference: "prix de référence (sans date)", aucun: "aucun prix" };
+// libelle court du prix retenu
+const libPrix = p => !p ? "" : p.mode === "manuel" ? "saisi · depuis le " + dateFr(p.date) : p.mode === "reference" ? "prix de référence" : `achat ${moisCourt(p.date.slice(0, 7))} · ${p.nlot} ligne${p.nlot > 1 ? "s" : ""}`;
 let COMP = {}, ENV = {}, NOM = {}, CONSO = [];
 const typeA = a => a.type || (COMP[a.code] ? "composant" : "produit");
 const nomArticle = (type, code) => type === "composant" ? (COMP[code]?.nom || code) : (P[code]?.nom || code);
@@ -67,27 +69,42 @@ const devisePref = () => MEM.devise || "FCFA", retenirDevise = dv => { if (dv &&
 const fraisEnvoi = e => (e?.frais || []).reduce((s, f) => s + enF(f.montant, f.devise), 0);
 const poidsLigne = a => (+a.poids_g || (typeA(a) === "composant" ? +COMP[a.code]?.poids_g : +P[a.code]?.poids_g) || 0);
 function baseEnvoi(e, a) { return e.base === "poids" ? a.qte * poidsLigne(a) : e.base === "quantite" ? a.qte : a.qte * enF(a.pu, a.devise, a.taux); }
-function partTransport(a) {           // F par unité
+const forfaitMode = () => CFG.transport_mode === "forfait";
+const forfaitT = (type, code) => !forfaitMode() ? 0 : +(type === "composant" ? COMP[code]?.transport_u : C[code]?.transport_u) || 0;
+function partTransport(a) {           // F par unité (mode "envois" seulement)
+  if (forfaitMode()) return 0;
   const e = a.envoi && ENV[a.envoi]; if (!e || !(a.qte > 0)) return 0;
   const L = ACH.filter(x => x.envoi === a.envoi && x.qte > 0), S = L.reduce((s, x) => s + baseEnvoi(e, x), 0);
   return S ? fraisEnvoi(e) * baseEnvoi(e, a) / S / a.qte : 0;
 }
 const coutRendu = a => a.pu !== undefined && a.pu !== null ? enF(a.pu, a.devise, a.taux) + (+a.frais_u || 0) + partTransport(a) : (+a.cout_u || 0);
-function prixArticle(type, code) {
+// Prix dans le temps : chaque mois d'achat donne un prix (moyenne pondérée du mois) et chaque prix saisi à la main
+// est valable à partir de sa date. À une date D, on retient le DERNIER prix connu à cette date :
+// les ventes anciennes gardent le coût de leur époque, les marges restent justes dans le temps.
+function pointsPrix(type, code) {
   const L = ACH.filter(a => a.code === code && typeA(a) === type).map(a => ({ ...a, cu: coutRendu(a) })).filter(a => a.cu > 0).sort((a, b) => a.date.localeCompare(b.date));
-  const dernier = L[L.length - 1] || null, q = L.filter(a => a.qte > 0), mm = L.length ? { min: Math.min(...L.map(a => a.cu)), max: Math.max(...L.map(a => a.cu)) } : {};
-  if (q.length) { const n = q.reduce((s, a) => s + a.qte, 0); return { f: q.reduce((s, a) => s + a.cu * a.qte, 0) / n, mode: "pondere", n: L.length, qte: n, dernier, ...mm, lignes: L }; }
-  if (L.length) return { f: L.reduce((s, a) => s + a.cu, 0) / L.length, mode: "simple", n: L.length, qte: 0, dernier, ...mm, lignes: L };
-  const ref = type === "composant" ? +COMP[code]?.prix_ref : +C[code]?.achat_eur * taux();
-  return ref ? { f: ref, mode: "manuel", n: 0, qte: 0, dernier: null, lignes: [] } : null;
+  const parMois = {}; for (const a of L) (parMois[a.date.slice(0, 7)] = parMois[a.date.slice(0, 7)] || []).push(a);
+  const pts = Object.values(parMois).map(g => { const q = g.filter(a => a.qte > 0), n = q.reduce((s, a) => s + a.qte, 0);
+    return { date: g[g.length - 1].date, prix: n ? q.reduce((s, a) => s + a.cu * a.qte, 0) / n : g.reduce((s, a) => s + a.cu, 0) / g.length, mode: n ? "pondere" : "simple", nlot: g.length, qte: n, lignes: g }; });
+  const hist = type === "composant" ? COMP[code]?.prix_hist : C[code]?.prix_hist;
+  for (const h of hist || []) if (+h.prix > 0 && h.date) pts.push({ date: h.date, prix: +h.prix, mode: "manuel", nlot: 0, qte: 0, note: h.note || "", eur: h.eur || null, lignes: [] });
+  return { pts: pts.sort((a, b) => a.date.localeCompare(b.date) || (a.mode === "manuel") - (b.mode === "manuel")), L };
 }
-const achatU = code => prixArticle("produit", code);
+function prixArticle(type, code, D) {
+  D = D || aujourdhui(); const { pts, L } = pointsPrix(type, code), t = forfaitT(type, code);
+  const mm = L.length ? { min: Math.min(...L.map(a => a.cu)), max: Math.max(...L.map(a => a.cu)) } : {}, dernier = L[L.length - 1] || null;
+  if (pts.length) { const avant = pts.filter(x => x.date <= D), pt = avant.length ? avant[avant.length - 1] : pts[0];
+    return { f: pt.prix + t, base: pt.prix, transport: t, mode: pt.mode, date: pt.date, nlot: pt.nlot, n: L.length, qte: pt.qte, dernier, ...mm, lignes: L, points: pts, avantPremier: !avant.length }; }
+  const ref = type === "composant" ? +COMP[code]?.prix_ref : +C[code]?.achat_eur * taux();
+  return ref ? { f: ref + t, base: ref, transport: t, mode: "reference", date: "", nlot: 0, n: 0, qte: 0, dernier: null, lignes: [], points: [] } : null;
+}
+const achatU = (code, D) => prixArticle("produit", code, D);
 // fiche de coût détaillée d'un produit
-function ficheCout(code) {
-  const n = NOM[code], c = C[code] || {}, lignes = [], kit = n?.sans_kit ? null : achatU(code);
+function ficheCout(code, D) {
+  const n = NOM[code], c = C[code] || {}, lignes = [], kit = n?.sans_kit ? null : achatU(code, D);
   if (kit) lignes.push({ lib: n?.kit_lib || "Produit / kit acheté", type: "produit", code, qte: 1, pu: kit.f, src: kit, total: kit.f });
   if (n && (n.lignes || []).length) {
-    for (const l of n.lignes) { const p = prixArticle("composant", l.comp); lignes.push({ lib: COMP[l.comp]?.nom || l.comp, type: "composant", code: l.comp, qte: +l.qte || 0, pu: p ? p.f : 0, src: p, total: (+l.qte || 0) * (p ? p.f : 0) }); }
+    for (const l of n.lignes) { const p = prixArticle("composant", l.comp, D); lignes.push({ lib: COMP[l.comp]?.nom || l.comp, type: "composant", code: l.comp, qte: +l.qte || 0, pu: p ? p.f : 0, src: p, total: (+l.qte || 0) * (p ? p.f : 0) }); }
     if (+n.mo) lignes.push({ lib: "Main d'œuvre / assemblage", type: "mo", qte: 1, pu: +n.mo, total: +n.mo });
     if (+n.autres) lignes.push({ lib: n.autres_lib || "Autres frais par unité", type: "autre", qte: 1, pu: +n.autres, total: +n.autres });
   } else if (+c.nb_cellules) {          // ancien calcul (avant nomenclature)
@@ -97,7 +114,7 @@ function ficheCout(code) {
   const total = lignes.reduce((s, l) => s + l.total, 0), manque = lignes.filter(l => l.type === "composant" && !l.src);
   return { lignes, total, manque, complet: lignes.length > 0 && !manque.length };
 }
-function revient(code) { const f = ficheCout(code); return f.lignes.length ? Math.round(f.total) : null; }
+function revient(code, D) { const f = ficheCout(code, D); return f.lignes.length ? Math.round(f.total) : null; }
 const margeCible = code => (NOM[code]?.marge ?? C[code]?.marge ?? (OBJ.marge_pct ? OBJ.marge_pct / 100 : 0.35));
 function conseille(code) { const r = revient(code); return r === null ? null : Math.ceil(r * (1 + +margeCible(code)) / 50) * 50; }
 // stock des composants = quantités reçues (envoi arrivé ou sans envoi) − consommations (production, atelier)
@@ -281,8 +298,9 @@ const comptees = vs => actives(vs).filter(v => v.validation !== "a_valider");
 const remiseDe = v => (v.lignes || []).reduce((s, l) => s + Math.max(0, ((+P[l.code]?.prix_vente || 0) - (+l.pu || 0)) * (+l.qte || 1)), 0);
 const puceValid = v => (aValider(v) ? ' <span class="puce or">À valider</span>' : v.validation === "refusee" ? ' <span class="puce gris">Refusée</span>' : "") + (v.antidatee ? ` <span class="puce bleu" title="Saisie le ${esc((v.saisie_le || v.le || "").slice(0, 10))}">Antidatée</span>` : "");
 let VALID = [], PRECO_N = 0, PRECO = null;
-const coutVente = v => (v.lignes || []).reduce((s, l) => s + (revient(l.code) ?? 0) * (l.qte || 1), 0);
-const sansCout = v => (v.lignes || []).some(l => revient(l.code) === null);
+// coût d'une vente = prix de revient de chaque produit À LA DATE DE LA VENTE
+const coutVente = v => (v.lignes || []).reduce((s, l) => s + (revient(l.code, v.date) ?? 0) * (l.qte || 1), 0);
+const sansCout = v => (v.lignes || []).some(l => revient(l.code, v.date) === null);
 
 // =====================================================================  GRAPHIQUES (SVG, sans bibliotheque)
 const kF = v => Math.abs(v) >= 1e6 ? nf(v / 1e6, 1) + " M" : Math.abs(v) >= 1e3 ? nf(v / 1e3) + " k" : nf(v);
@@ -964,13 +982,17 @@ async function vAchats(arg) {
   }
   if (ongletA === "envois") {
     const E = Object.values(ENV).sort((a, b) => (b.depart || "").localeCompare(a.depart || ""));
-    Z.innerHTML = `<div class="alerte info" style="margin:0 0 16px">${I("transfert")}<div>Un <b>envoi</b> regroupe ce qui voyage ensemble (avion, bateau…). Ses frais (fret, douane, transit, assurance, transport local) sont répartis sur chaque article <b>au poids</b>, <b>à la valeur</b> ou <b>à la quantité</b>, puis ajoutés à son prix unitaire rendu Abidjan.</div></div>
+    Z.innerHTML = `<div class="card" style="margin-bottom:16px;border:2px solid ${forfaitMode() ? "var(--or)" : "var(--ligne, #E4E2DA)"}"><div class="h">Comment compter le transport dans les prix de revient ?</div>
+      <div class="grille g2" style="gap:12px"><label class="choix" style="display:flex;gap:10px;align-items:flex-start;cursor:pointer;padding:12px;border-radius:12px;background:${!forfaitMode() ? "#EEF6F0" : "transparent"}"><input type="radio" name="tmode" value="envois" ${!forfaitMode() ? "checked" : ""} style="width:20px;min-height:20px;margin-top:2px;accent-color:var(--vert3)"><span><b>Réparti selon les envois</b><br><span class="muted">Les frais réels de chaque envoi (fret, douane…) sont répartis au poids, à la valeur ou à la quantité.</span></span></label>
+      <label class="choix" style="display:flex;gap:10px;align-items:flex-start;cursor:pointer;padding:12px;border-radius:12px;background:${forfaitMode() ? "#FFF6E0" : "transparent"}"><input type="radio" name="tmode" value="forfait" ${forfaitMode() ? "checked" : ""} style="width:20px;min-height:20px;margin-top:2px;accent-color:var(--vert3)"><span><b>Forfait symbolique par pièce</b><br><span class="muted">Vous fixez un montant de transport par pièce dans chaque composant (ex. 25 F par cellule). Les envois ne servent plus qu'au suivi.</span></span></label></div></div>
+      <div class="alerte info" style="margin:0 0 16px">${I("transfert")}<div>Un <b>envoi</b> regroupe ce qui voyage ensemble (avion, bateau…). Ses frais (fret, douane, transit, assurance, transport local) sont répartis sur chaque article <b>au poids</b>, <b>à la valeur</b> ou <b>à la quantité</b>, puis ajoutés à son prix unitaire rendu Abidjan.</div></div>
       ${E.length ? `<div class="grille g3">${E.map(e => { const L = ACH.filter(a => a.envoi === e.id), kg = L.reduce((s, a) => s + (a.qte || 0) * poidsLigne(a), 0) / 1000, fr = fraisEnvoi(e);
         return `<div class="card lot" data-e="${esc(e.id)}"><div class="haut"><div><div class="code">${esc(e.ref || e.id)}</div><h3 style="margin-top:6px">${esc(e.mode)}${e.transporteur ? " · " + esc(e.transporteur) : ""}</h3></div><span class="puce ${STAT_ENV[e.statut]?.[1] || ""}">${STAT_ENV[e.statut]?.[0] || ""}</span></div>
           <div class="infos"><span>Départ <b>${dateFr(e.depart)}</b></span><span>Arrivée <b>${dateFr(e.arrivee)}</b></span><span><b>${L.length}</b> ligne${L.length > 1 ? "s" : ""}</span><span><b>${nf(kg, 1)}</b> kg</span><span>Réparti <b>${BASES[e.base] || ""}</b></span></div>
           <div class="analyse" style="margin:0"><div><b>${F(fr)}</b><span>Frais totaux</span></div><div><b>${kg ? F(fr / kg) : "—"}</b><span>par kg</span></div></div>${e.note && !L.length ? `<p class="muted" style="margin:0;font-size:12px">${esc(e.note)}</p>` : ""}</div>`; }).join("")}</div>`
       : `<div class="card">${vide("transfert", "Aucun envoi", "Créez un envoi pour chaque colis ou conteneur : ses frais seront répartis sur les articles transportés.")}</div>`}`;
     Z.querySelectorAll("[data-e]").forEach(b => b.onclick = () => formEnvoi(ENV[b.dataset.e]));
+    Z.querySelectorAll("[name=tmode]").forEach(r => r.onchange = async () => { if (!peut("achats")) return; await setDoc(doc(db, "config", "societe"), { transport_mode: r.value }, { merge: true }); CFG.transport_mode = r.value; await persisterCouts(ACH.map(a => a.id)); toast(r.value === "forfait" ? "Transport : forfait par pièce." : "Transport : réparti selon les envois."); afficher(); });
   }
   if (ongletA === "composants") {
     const util = c => Object.entries(NOM).filter(([, n]) => (n.lignes || []).some(l => l.comp === c)).map(([p]) => P[p]?.nom || p);
@@ -979,7 +1001,7 @@ async function vAchats(arg) {
       CATS_COMP.map(cat => { const L = Object.values(COMP).filter(x => (x.categorie || "Autre") === cat).sort((a, b) => a.code.localeCompare(b.code)); if (!L.length) return "";
         return `<div class="card" style="margin-bottom:16px"><div class="h">${esc(cat)} <small>${L.length} article${L.length > 1 ? "s" : ""}</small></div><div class="scroll"><table><thead><tr><th>Réf.</th><th>Composant</th><th>Unité</th><th class="d">Poids</th><th class="d">Prix unitaire retenu</th><th class="d">Stock</th><th>Utilisé dans</th></tr></thead><tbody>
         ${L.map(x => { const p = prixArticle("composant", x.code), s = stockComp(x.code), u = util(x.code); return `<tr class="clic" data-k="${esc(x.code)}"><td class="muted" style="font-family:ui-monospace,monospace">${esc(x.code)}</td><td><b>${esc(x.nom)}</b></td><td>${esc(x.unite || "pièce")}</td><td class="d">${x.poids_g ? nf(x.poids_g) + " g" : "—"}</td>
-          <td class="d">${p ? `<b>${F(p.f)}</b><br><span class="muted" style="font-size:11px">${p.mode === "pondere" ? "pondéré · " + p.n + " achat" + (p.n > 1 ? "s" : "") : p.mode === "simple" ? "moyenne simple" : "prix de référence"}</span>` : '<span class="puce or">à renseigner</span>'}</td>
+          <td class="d">${p ? `<b>${F(p.f)}</b><br><span class="muted" style="font-size:11px">${esc(libPrix(p))}</span>` : '<span class="puce or">à renseigner</span>'}</td>
           <td class="d"><b class="${x.seuil && s.stock <= x.seuil ? "neg" : ""}">${nf(s.stock)}</b>${s.enRoute ? `<br><span class="muted">+${nf(s.enRoute)} en route</span>` : ""}</td><td style="white-space:normal;max-width:240px" class="muted">${esc(u.join(", ")) || "—"}</td></tr>`; }).join("")}</tbody></table></div></div>`; }).join("");
     $("bNK").onclick = () => formComposant();
     $("bInvK").onclick = () => { const L = Object.values(COMP).sort((a, b) => (a.categorie || "").localeCompare(b.categorie || "") || a.nom.localeCompare(b.nom));
@@ -999,7 +1021,7 @@ async function vAchats(arg) {
       ${arts.map(k => { const [t, c] = k.split("|"), p = prixArticle(t, c), L = ACH.filter(a => a.code === c && typeA(a) === t).sort((a, b) => a.date.localeCompare(b.date)), pts = L.map(coutRendu), mx = Math.max(...pts), mn = Math.min(...pts);
         const sp = pts.length > 1 ? `<svg viewBox="0 0 90 26" width="90" height="26"><polyline fill="none" stroke="${pts[pts.length - 1] > pts[0] ? "#B4441C" : "#1E7A46"}" stroke-width="2" points="${pts.map((v, i) => (i * 88 / (pts.length - 1) + 1) + "," + (24 - (v - mn) / ((mx - mn) || 1) * 22)).join(" ")}"/></svg>` : "";
         return `<tr><td><button class="lien" data-h="${esc(k)}">${esc(nomArticle(t, c))}</button><br><span class="muted" style="font-size:11px">${t === "composant" ? "composant" : "produit / kit"}</span></td>${moisL.map(m => `<td class="d">${L.filter(a => cleMois(a.date) === m).map(a => `<div>${F(coutRendu(a))}${a.qte > 0 ? `<span class="muted"> ×${a.qte}</span>` : `<input class="qx" data-id="${esc(a.id)}" inputmode="numeric" placeholder="qté" style="width:58px;min-height:28px;padding:2px 6px;font-size:12px;margin-left:4px;background:#FBF2D5;border-color:#E2C46A">`}</div>`).join("")}</td>`).join("")}
-          <td class="d"><b>${p ? F(p.f) : "—"}</b><br><span class="muted" style="font-size:11px">${p ? (p.mode === "pondere" ? "pondéré · " + p.qte + " u." : p.mode === "simple" ? "moy. simple" : "référence") : ""}</span></td><td>${sp}</td></tr>`; }).join("")}</tbody></table></div>
+          <td class="d"><b>${p ? F(p.f) : "—"}</b><br><span class="muted" style="font-size:11px">${p ? esc(libPrix(p)) : ""}</span></td><td>${sp}</td></tr>`; }).join("")}</tbody></table></div>
       ${manq ? `<p style="text-align:right;margin:12px 0 0"><button class="vif" id="bQ">${I("ok")} Enregistrer les quantités</button></p>` : ""}</div>`;
     Z.querySelectorAll("[data-h]").forEach(b => b.onclick = () => { const [t, c] = b.dataset.h.split("|"), p = prixArticle(t, c), L = (p?.lignes || []);
       fenetre(`<h2>${esc(nomArticle(t, c))}</h2><p class="muted" style="margin:0 0 12px">Prix retenu <b>${p ? F(p.f) : "—"}</b> · ${p ? MODE_ACHAT[p.mode] : ""}${p?.min !== undefined ? ` · min ${F(p.min)} · max ${F(p.max)}` : ""}</p>
@@ -1121,24 +1143,34 @@ function formComposant(x) {
     <label>Référence<input name="code" value="${esc(x.code)}" ${ed ? "readonly" : ""} required></label><label class="large">Désignation<input name="nom" value="${esc(x.nom)}" required></label>
     <label>Catégorie<select name="categorie">${CATS_COMP.map(c => `<option ${x.categorie === c ? "selected" : ""}>${c}</option>`).join("")}</select></label><label>Unité<select name="unite">${["pièce", "kit", "ensemble", "mètre", "kg", "lot"].map(u => `<option ${x.unite === u ? "selected" : ""}>${u}</option>`).join("")}</select></label>
     <label>Poids unitaire (g)<input name="poids_g" inputmode="numeric" value="${esc(x.poids_g || "")}"><span class="aide">Sert à répartir le transport au poids</span></label>
-    <label>Prix de référence <i class="unite-dv"></i><input name="prix_ref" inputmode="decimal" value="${esc(x.prix_ref_eur || x.prix_ref || "")}"><span class="aide" id="convK">Utilisé tant qu'aucun achat n'est saisi</span></label>
-    <label>Devise du prix<select name="devise_ref"><option value="FCFA">F CFA</option><option value="EUR" ${(ed ? !!x.prix_ref_eur : devisePref() === "EUR") ? "selected" : ""}>€ euro</option></select></label>
+    ${ed ? (() => { const p = prixArticle("composant", x.code), pts = pointsPrix("composant", x.code).pts; return `<div class="large" style="background:#F4F2EC;border-radius:12px;padding:12px 14px"><b>Prix retenu aujourd'hui : ${p ? F(p.f) : "aucun"}</b>${p ? ` <span class="muted">(${esc(libPrix(p))}${p.transport ? ` + transport ${F(p.transport)}` : ""})</span>` : ""}
+      ${pts.length ? `<div class="scroll" style="margin-top:8px;max-height:170px;overflow-y:auto"><table><tbody>${[...pts].reverse().map((t, i) => `<tr><td>${dateFr(t.date)}</td><td>${t.mode === "manuel" ? "Prix saisi" + (t.note ? " · " + esc(t.note) : "") : `Achats ${esc(moisDe(t.date.slice(0, 7)))}`}</td><td class="d"><b>${F(t.prix)}</b>${t.eur ? ` <span class="muted">(${nf(t.eur, 2)} €)</span>` : ""}</td><td>${t.mode === "manuel" ? `<button type="button" class="lien" data-suppr="${esc(t.date)}|${t.prix}">retirer</button>` : ""}</td></tr>`).join("")}</tbody></table></div>` : ""}</div>`; })() : ""}
+    <label>${ed ? "Nouveau prix" : "Prix unitaire"} <i class="unite-dv"></i><input name="prix_ref" inputmode="decimal" placeholder="${ed ? "Laisser vide si inchangé" : ""}"><span class="aide" id="convK">Prix d'achat d'une pièce</span></label>
+    <label>Devise<select name="devise_ref"><option value="FCFA">F CFA</option><option value="EUR" ${devisePref() === "EUR" ? "selected" : ""}>€ euro</option></select></label>
+    <label>Valable à partir du<input name="date_px" type="date" value="${aujourdhui()}"><span class="aide">Les ventes d'avant cette date gardent l'ancien prix : vos marges passées ne bougent pas</span></label>
+    <label>Transport forfait par pièce (F)<input name="transport_u" inputmode="decimal" value="${esc(x.transport_u || "")}"><span class="aide">${forfaitMode() ? "Ajouté au prix de chaque pièce" : "Utilisé seulement si vous choisissez le forfait (Achats › Envois)"}</span></label>
     <label>Alerte stock bas à<input name="seuil" inputmode="numeric" value="${esc(x.seuil || "")}"></label><label>Fournisseur habituel<input name="fournisseur" value="${esc(x.fournisseur || "")}"></label>
     <label class="large">Notes techniques<input name="notes" value="${esc(x.notes || "")}"></label></div>
     <div class="pied"><button type="button" class="ghost" data-fermer>Annuler</button><button class="vif">Enregistrer</button></div></form>`);
-  const fK = d.querySelector("#fK"), cK = () => { fK.querySelector(".unite-dv").textContent = fK.devise_ref.value === "EUR" ? "(€)" : "(F)"; const v = num(fK.prix_ref.value); $("convK").innerHTML = v ? convTexte(v, fK.devise_ref.value) : "Utilisé tant qu'aucun achat n'est saisi"; };
+  const fK = d.querySelector("#fK"), cK = () => { fK.querySelector(".unite-dv").textContent = fK.devise_ref.value === "EUR" ? "(€)" : "(F)"; const v = num(fK.prix_ref.value); $("convK").innerHTML = v ? convTexte(v, fK.devise_ref.value) : "Prix d'achat d'une pièce"; };
+  d.querySelectorAll("[data-suppr]").forEach(b => b.onclick = async () => { const [dt, px] = b.dataset.suppr.split("|"); if (!confirm(`Retirer le prix de ${F(+px)} du ${dateFr(dt)} ?`)) return;
+    const h = (COMP[x.code].prix_hist || []).filter(e => !(e.date === dt && Math.abs(+e.prix - +px) < 0.01)); await updateDoc(doc(db, "composants", x.code), { prix_hist: h }); COMP[x.code].prix_hist = h; fermer(); toast("Prix retiré."); formComposant(COMP[x.code]); });
   fK.addEventListener("input", cK); fK.addEventListener("change", cK); cK();
   d.querySelector("#fK").addEventListener("submit", async ev => { ev.preventDefault(); const fd = Object.fromEntries(new FormData(ev.target)), code = fd.code.trim().toUpperCase();
     if (!ed && COMP[code]) return toast("Cette référence existe déjà.", 1);
-    const o = { nom: fd.nom.trim(), categorie: fd.categorie, unite: fd.unite, poids_g: num(fd.poids_g) || 0, prix_ref: Math.round((num(fd.prix_ref) || 0) * (fd.devise_ref === "EUR" ? taux() : 1)), prix_ref_eur: fd.devise_ref === "EUR" ? num(fd.prix_ref) || null : null, seuil: num(fd.seuil) || 0, fournisseur: fd.fournisseur.trim(), notes: fd.notes.trim() };
-    await setDoc(doc(db, "composants", code), o); COMP[code] = { code, ...o }; fermer(); toast(o.nom + " enregistré."); afficher(); });
+    const v = num(fd.prix_ref), hist = [...(x.prix_hist || [])];
+    if (v > 0) { hist.push({ date: fd.date_px || aujourdhui(), prix: Math.round(v * (fd.devise_ref === "EUR" ? taux() : 1) * 100) / 100, eur: fd.devise_ref === "EUR" ? v : null, par: MOI.nom, le: new Date().toISOString() }); retenirDevise(fd.devise_ref); }
+    const o = { nom: fd.nom.trim(), categorie: fd.categorie, unite: fd.unite, poids_g: num(fd.poids_g) || 0, transport_u: num(fd.transport_u) || 0, prix_hist: hist, prix_ref: +x.prix_ref || 0, prix_ref_eur: x.prix_ref_eur || null, seuil: num(fd.seuil) || 0, fournisseur: fd.fournisseur.trim(), notes: fd.notes.trim() };
+    await setDoc(doc(db, "composants", code), o); COMP[code] = { code, ...o }; fermer();
+    toast(o.nom + " enregistré" + (v > 0 ? ` : ${F(hist[hist.length - 1].prix)} à partir du ${dateFr(hist[hist.length - 1].date)}.` : ".")); afficher(); });
 }
 
 // =====================================================================  PRODUITS ET MARGES (associes)
 async function vProduits() {
   const ph = await photos(), prods = tri(P), atelierCodes = prods.filter(p => p.format).map(p => p.code);
   V.innerHTML = entete("Produits et marges", "Chaque prix de revient est détaillé : produit ou kit acheté, composants de la nomenclature (prix pondérés, transport compris), main d'œuvre. Cliquez sur un produit pour sa fiche de coût.", `<button class="vif" id="bN">${I("plus")} Nouveau produit</button>`) +
-  `<div class="card"><div class="scroll"><table><thead><tr><th></th><th>Produit</th><th>Composition</th><th class="d">Prix de revient</th><th class="d">Prix conseillé</th><th class="d">Prix de vente</th><th class="d">Marge / pièce</th><th class="d">Stock</th></tr></thead><tbody>
+  `<div class="card" style="margin-bottom:16px"><div class="h">Évolution des marges <small>12 derniers mois · coût de chaque vente calculé avec les prix de son époque</small></div><div id="gMarges"><p class="charge">Calcul…</p></div></div>
+  <div class="card"><div class="scroll"><table><thead><tr><th></th><th>Produit</th><th>Composition</th><th class="d">Prix de revient</th><th class="d">Prix conseillé</th><th class="d">Prix de vente</th><th class="d">Marge / pièce</th><th class="d">Stock</th></tr></thead><tbody>
   ${prods.map(p => { const fc = ficheCout(p.code), r = revient(p.code), c = conseille(p.code), m = r !== null && p.prix_vente ? p.prix_vente - r : null;
     return `<tr class="clic" data-href="#/produit/${esc(p.code)}"><td><div class="photo-prod" style="width:44px;height:44px;border-radius:10px;background-image:${ph[p.code] ? `url('${esc(ph[p.code])}')` : "none"}"></div></td>
     <td><b>${esc(p.nom)}</b><br><span class="muted">${esc(p.code)} · ${esc(p.categorie || "")}${p.en_vente === false ? " · hors vente" : ""}</span></td>
@@ -1147,6 +1179,11 @@ async function vProduits() {
     <td class="d">${m !== null ? `<b class="${m < 0 ? "neg" : "pos"}">${F(m)}</b><br><span class="muted">${nf(m / p.prix_vente * 100)} % du prix</span>` : "—"}</td><td class="d">${stockDe(p.code)}</td></tr>`; }).join("")}
   </tbody></table></div><p class="muted" style="margin:12px 0 0">Prix conseillé = prix de revient × (1 + marge cible du produit), arrondi à 50 F.</p></div>`;
   $("bN").onclick = () => formProduit(null, null, atelierCodes);
+  let d12 = cleMois(aujourdhui()); for (let i = 0; i < 11; i++) d12 = moisPrecedent(d12); const mois = []; for (let mm = d12, i = 0; i < 12; i++, mm = moisSuivant(mm)) mois.push(mm);
+  const vs = comptees(await ventesDepuis(d12 + "-01")), par = mois.map(mm => { const L = vs.filter(v => cleMois(v.date) === mm), ca = L.reduce((s, v) => s + v.total, 0), co = L.reduce((s, v) => s + coutVente(v), 0); return { ca, marge: ca - co, pct: ca ? Math.round((ca - co) / ca * 100) : 0 }; });
+  if ($("gMarges")) $("gMarges").innerHTML = gBarres(mois.map((mm, i) => ({ l: moisCourt(mm), v: par[i].ca, v2: Math.max(0, par[i].marge) })), { h: 190 }) +
+    `<div class="legende" style="margin-top:6px"><span><i style="background:var(--vert3)"></i>Chiffre d'affaires</span><span><i style="background:var(--energie)"></i>Marge brute</span></div>
+    <div class="scroll" style="margin-top:10px"><table><thead><tr><th></th>${mois.map(mm => `<th class="d">${moisCourt(mm)}</th>`).join("")}</tr></thead><tbody><tr><td><b>Taux de marge</b></td>${par.map(x => `<td class="d ${x.ca && x.pct < 0 ? "neg" : ""}">${x.ca ? x.pct + " %" : "—"}</td>`).join("")}</tr></tbody></table></div>`;
 }
 async function vProduit(code) {
   const p = P[code]; if (!p) { V.innerHTML = entete("Produit introuvable") + `<a class="btn ghost" href="#/produits">${I("retour")} Produits</a>`; return; }
@@ -1171,10 +1208,16 @@ async function vProduit(code) {
         <div class="legende" style="margin-bottom:14px">${fc.lignes.map((l, i) => `<span><i style="background:${couleurs[i % couleurs.length]}"></i>${esc(l.lib)} ${nf(l.total / base * 100)} %</span>`).join("")}${m > 0 ? `<span><i style="background:#3FE08F"></i>Marge ${nf(m / base * 100)} %</span>` : ""}</div>` : ""}
       <div class="scroll"><table><thead><tr><th>Élément</th><th class="d">Qté</th><th class="d">Coût unitaire</th><th class="d">Total</th><th>Origine du prix</th></tr></thead><tbody>
       ${fc.lignes.map(l => `<tr><td><b>${esc(l.lib)}</b>${l.code && l.type === "composant" ? `<br><span class="muted" style="font-family:ui-monospace,monospace">${esc(l.code)}</span>` : ""}</td><td class="d">${nf(l.qte, l.qte % 1 ? 2 : 0)}</td><td class="d">${l.src || l.type === "mo" || l.type === "autre" ? F(l.pu) : '<span class="puce rouge">aucun prix</span>'}</td><td class="d"><b>${F(l.total)}</b></td>
-        <td class="muted" style="white-space:normal;font-size:12px">${l.src ? (l.src.mode === "pondere" ? `moyenne pondérée de ${l.src.n} achat${l.src.n > 1 ? "s" : ""} (${nf(l.src.qte)} u.), transport inclus` : l.src.mode === "simple" ? `moyenne simple de ${l.src.n} prix : quantités à compléter` : "prix de référence saisi") + (l.src.dernier ? ` · dernier achat ${F(coutRendu(l.src.dernier))} le ${dateFr(l.src.dernier.date)}` : "") : l.type === "mo" ? "saisi dans la nomenclature" : l.type === "autre" ? "saisi" : "ajoutez un achat ou un prix de référence"}</td></tr>`).join("") || `<tr><td colspan="5" class="muted">Ajoutez la nomenclature ci-dessous.</td></tr>`}
+        <td class="muted" style="white-space:normal;font-size:12px">${l.src ? (l.src.mode === "pondere" ? `achats de ${moisDe(l.src.date.slice(0, 7))} : moyenne pondérée (${nf(l.src.qte)} u.)${forfaitMode() ? "" : ", transport inclus"}` : l.src.mode === "simple" ? `achats de ${moisDe(l.src.date.slice(0, 7))} : moyenne simple, quantités à compléter` : l.src.mode === "manuel" ? `prix saisi, valable depuis le ${dateFr(l.src.date)}` : "prix de référence saisi") + (l.src.transport ? ` + transport forfait ${F(l.src.transport)}` : "") + (l.src.dernier ? ` · dernier achat ${F(coutRendu(l.src.dernier))} le ${dateFr(l.src.dernier.date)}` : "") : l.type === "mo" ? "saisi dans la nomenclature" : l.type === "autre" ? "saisi" : "ajoutez un achat ou un prix de référence"}</td></tr>`).join("") || `<tr><td colspan="5" class="muted">Ajoutez la nomenclature ci-dessous.</td></tr>`}
       ${r !== null ? `<tr class="totaux"><td colspan="3">Prix de revient</td><td class="d">${F(r)}</td><td></td></tr>${pv ? `<tr><td colspan="3">Prix de vente</td><td class="d"><b>${F(pv)}</b></td><td></td></tr><tr><td colspan="3"><b>Marge par pièce</b></td><td class="d"><b class="${m < 0 ? "neg" : "pos"}">${F(m)}</b></td><td></td></tr>` : ""}` : ""}</tbody></table></div></div>
     <div class="pile"><div class="card"><div class="h">Simulateur de prix</div><label>Si je vends à (F)<input id="sim" inputmode="numeric" value="${pv || conseille(code) || ""}"></label><div class="analyse" id="simR"></div></div>
-      <div class="card"><div class="h">Ventes sur 12 mois <small>pièces</small></div>${gBarres(mois.map(mm => ({ l: moisCourt(mm), v: qm(mm) })), { obj: OBJ.produits?.[code] || 0, h: 170 })}</div></div></div>
+      <div class="card"><div class="h">Ventes sur 12 mois <small>pièces</small></div>${gBarres(mois.map(mm => ({ l: moisCourt(mm), v: qm(mm) })), { obj: OBJ.produits?.[code] || 0, h: 170 })}</div>
+      <div class="card"><div class="h">Coût et marge dans le temps <small>prix de revient à la fin de chaque mois</small></div>${(() => {
+        const fin = mm => { const d = new Date(+mm.slice(0, 4), +mm.slice(5, 7), 0); return mm + "-" + String(d.getDate()).padStart(2, "0"); };
+        const rv = mois.map(mm => revient(code, fin(mm)) ?? 0), pvm = mois.map(mm => { const L = vs.filter(v => cleMois(v.date) === mm).flatMap(v => v.lignes.filter(l => l.code === code)), q = L.reduce((s, l) => s + l.qte, 0); return q ? Math.round(L.reduce((s, l) => s + l.qte * l.pu, 0) / q) : pv; });
+        const mg = mois.map((_, i) => pvm[i] - rv[i]);
+        return gCourbes([{ nom: "Prix de vente moyen", coul: "#1E7A46", v: pvm }, { nom: "Prix de revient", coul: "#B4441C", v: rv }, { nom: "Marge par pièce", coul: "#C99A1E", v: mg }], mois.map(moisCourt), { h: 190 }) +
+          `<p class="muted" style="margin:8px 0 0;font-size:12px">Quand un prix d'achat change, seules les ventes faites après sa date utilisent le nouveau prix : la marge des mois passés ne bouge pas.</p>`; })()}</div></div></div>
   <form class="card" id="fN"><div class="h">Nomenclature <small>ce qui compose une pièce</small></div>
     ${kit ? `<div class="alerte info" style="margin:0 0 12px">${I("achats")}<div>Ce produit est aussi <b>acheté tel quel ou en kit</b> (${kit.n} achat${kit.n > 1 ? "s" : ""}, ${F(kit.f)} l'unité). Ce prix est compté en plus des composants ci-dessous.</div></div>` : ""}
     ${kitBrut ? `<label class="case" style="margin-bottom:10px"><input type="checkbox" name="sans_kit" ${n.sans_kit ? "checked" : ""}> Assemblé ici avec les composants : ne pas compter les ${kitBrut.n} achat(s) du produit fini (${F(kitBrut.f)})</label>` : ""}
