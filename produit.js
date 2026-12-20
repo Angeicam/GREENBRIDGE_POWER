@@ -19,10 +19,11 @@ if (u && !params.has("client")) {
 
 async function charger() {
   if (!u) return inconnu();
-  let prod;
-  try { const s = await getDoc(doc(db, "produits", u.modele)); prod = s.exists() ? s.data() : null; }
+  let prod, pub = null, modele = u.modele;
+  try { const q = await getDoc(doc(db, "packs_public", u.serie)); if (q.exists()) { pub = q.data(); modele = pub.modele || modele; } } catch (e) {}
+  try { const s = await getDoc(doc(db, "produits", modele)); prod = s.exists() ? s.data() : null; }
   catch (e) { $("tSous").textContent = "Connexion impossible pour l'instant. Réessayez dans un moment."; return; }
-  if (!prod) return inconnu();
+  if (!prod) { inconnu(); if (u.modele === "GB" && !pub) $("inconnuTxt").textContent = "Ce produit GreenBridge n'est pas encore enregistré par notre atelier. Si vous venez de l'acheter, écrivez-nous sur WhatsApp au " + WHATSAPP_TXT + "."; return; }
   document.title = prod.nom + " · " + u.serie;
   $("tNom").textContent = prod.nom;
   $("tSous").textContent = [prod.categorie, prod.capacite_txt, "conçu et assemblé à Abidjan"].filter(Boolean).join(" · ");
@@ -31,8 +32,7 @@ async function charger() {
   $("wa").href = "https://wa.me/" + WHATSAPP + "?text=" + encodeURIComponent("Bonjour, j'ai besoin d'aide pour mon " + prod.nom + " n° " + u.serie + ".");
   let a = u.annee, m = u.mois, fab = moisTxt(a, m), enregistre = false;
   try {
-    const p = await getDoc(doc(db, "packs_public", u.serie));
-    if (p.exists() && p.data().monte_le) { const d = new Date(p.data().monte_le + "T12:00:00"); a = d.getFullYear(); m = d.getMonth() + 1; fab = d.getDate() + " " + moisTxt(a, m); enregistre = true; }
+    if (pub && pub.monte_le) { const d = new Date(pub.monte_le + "T12:00:00"); a = d.getFullYear(); m = d.getMonth() + 1; fab = d.getDate() + " " + moisTxt(a, m); enregistre = true; }
   } catch (e) {}
   const fin = new Date(a, m - 1 + (+prod.garantie_mois || 12), 1);
   $("fFab").textContent = fab; $("fGar").textContent = moisTxt(fin.getFullYear(), fin.getMonth() + 1);
@@ -40,7 +40,7 @@ async function charger() {
   $(enregistre ? "authOk" : "authAttente").hidden = false;
   $("infos").hidden = false; $("conseils").hidden = false;
   try {
-    const ph = await getDoc(doc(db, "photos", u.modele));
+    const ph = await getDoc(doc(db, "photos", modele));
     if (ph.exists() && String(ph.data().data || "").startsWith("data:image/")) { $("photo").src = ph.data().data; $("photo").hidden = false; $("dessin").setAttribute("hidden", ""); }
   } catch (e) {}
 }

@@ -403,11 +403,22 @@ function suggestion(lib, n, f) {
   return best;
 }
 
+const CHOIX_MOD = {};   // numeros neutres GB : modele choisi au montage
 async function vPack(id) {
-  const u = serie(id), prod = u ? P[u.modele] : null;
+  const u = serie(id), pd0 = u ? await getDoc(doc(db, "packs", u.serie)) : null;
+  const modEff = pd0?.exists() ? pd0.data().modele : P[u?.modele] ? u.modele : CHOIX_MOD[u?.serie] || null;
+  const prod = modEff ? P[modEff] : null;
+  if (u && !prod && u.modele === "GB") {
+    const L = tri(P).filter(x => x.actif !== false);
+    V.innerHTML = entete(esc(u.serie), "QR neutre : choisissez le produit dans lequel vous montez ce QR.", `<a class="btn ghost" href="#/monter">${I("retour")} Monter</a>`) +
+      `<div class="card"><div class="h">Quel produit montez-vous ?</div><div class="alerte info" style="margin:0 0 14px">${I("ok")}<div>Ce choix est définitif une fois le pack enregistré : le QR <b>${esc(u.serie)}</b> restera lié à ce produit (page client, garantie, caisse).</div></div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px">${L.map(x => `<button type="button" class="ghost" data-mod="${esc(x.code)}" style="min-height:64px;text-align:left;display:block"><b>${esc(x.nom)}</b><br><span class="muted">${esc(x.code)}${x.capacite_txt ? " · " + esc(x.capacite_txt) : ""}</span></button>`).join("")}</div></div>`;
+    V.querySelectorAll("[data-mod]").forEach(b => b.onclick = () => { CHOIX_MOD[u.serie] = b.dataset.mod; afficher(); });
+    return;
+  }
   if (!prod) { V.innerHTML = entete("Pack " + esc(id || "")) + `<div class="card"><div class="alerte ko" style="margin:0">${I("alerte")}<div>${u ? `Le modèle <b>${esc(u.modele)}</b> n'existe pas encore : ajoutez-le dans Réglages › Produits.` : "Numéro de série invalide."}</div></div><p><a class="btn ghost" href="#/monter">${I("retour")} Retour</a></p></div>`; return; }
   const c = cfg(prod), f = F[prod.format] || { nom: prod.format, ecart_cap: 8, ecart_ir: 15 };
-  const [pd, cs0, lib0, ph] = await Promise.all([getDoc(doc(db, "packs", u.serie)), getDocs(query(collection(db, "cellules"), where("pack", "==", u.serie))), libres(), getDoc(doc(db, "photos", prod.code))]);
+  const [pd, cs0, lib0, ph] = await Promise.all([Promise.resolve(pd0), getDocs(query(collection(db, "cellules"), where("pack", "==", u.serie))), libres(), getDoc(doc(db, "photos", prod.code))]);
   const p = pd.exists() ? pd.data() : null, cs = cs0.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => (a.position || 0) - (b.position || 0));
   const lib = lib0.filter(x => x.format === prod.format && grade(x, F) !== "Rebut").sort((a, b) => a.num - b.num);
   const manque = c.n - cs.length, sug = manque > 0 ? suggestion(lib, manque, f) : [];
@@ -417,7 +428,7 @@ async function vPack(id) {
   `<div class="card" style="display:flex;gap:16px;align-items:center;flex-wrap:wrap;margin-bottom:16px">
     <div class="photo-prod" style="background-image:${photo ? `url('${esc(photo)}')` : "none"}"></div>
     <div style="flex:1 1 220px"><h2 style="font-size:20px">${esc(prod.nom)}</h2><div class="infos" style="margin-top:6px"><span><b>${c.n}</b> cellules ${esc(f.nom)}</span><span>Montage <b>${c.txt}</b></span><span>Garantie <b>${nf(prod.garantie_mois)}</b> mois</span></div></div>
-    <div>${p ? statutPuce(p.statut) + `<div class="muted" style="margin-top:6px">Monté le ${dateFr(p.monte_le)} · ${esc(p.technicien || "")}</div>` : '<span class="puce bleu">Nouveau pack</span>'}</div>
+    <div>${p ? statutPuce(p.statut) + `<div class="muted" style="margin-top:6px">Monté le ${dateFr(p.monte_le)} · ${esc(p.technicien || "")}</div>` : '<span class="puce bleu">Nouveau pack</span>' + (u.modele === "GB" ? '<div style="margin-top:8px"><button type="button" class="ghost petit" id="bChMod">Changer de produit</button></div>' : "")}</div>
   </div>
   <div class="grille g2">
     <div class="pile">
@@ -460,6 +471,7 @@ async function vPack(id) {
     return tout;
   };
   dessiner();
+  if ($("bChMod")) $("bChMod").onclick = () => { delete CHOIX_MOD[u.serie]; afficher(); };
   V.querySelectorAll(".ck").forEach(x => x.addEventListener("change", () => {
     if (V.querySelectorAll(".ck:checked").length > manque) { x.checked = false; return toast(`Ce produit prend ${c.n} cellules : ${manque} de plus au maximum.`, 1); }
     dessiner(); }));
@@ -478,13 +490,13 @@ async function vPack(id) {
     try {
       await runTransaction(db, async tx => {
         const ajout = tout.filter(x => !cs.some(y => y.id === x.id)), snaps = await Promise.all(ajout.map(x => tx.get(doc(db, "cellules", x.id))));
-        const vendu = Object.values(P).find(x => x.lien_atelier === u.modele && x.en_vente !== false), codeStock = vendu ? vendu.code : u.modele;
+        const vendu = Object.values(P).find(x => x.lien_atelier === modEff && x.en_vente !== false), codeStock = vendu ? vendu.code : modEff;
         const stk = !p ? await tx.get(doc(db, "stocks", codeStock)) : null;
         const nomc = !p ? await tx.get(doc(db, "nomenclatures", codeStock)).catch(() => null) : null;
         for (const s of snaps) if (!s.exists() || s.data().pack) throw new Error((s.id || "") + " vient d'être prise dans un autre pack. Rechargez la page.");
-        tx.set(doc(db, "packs", u.serie), { modele: u.modele, carte: $("carte").value.trim(), technicien: $("tech").value.trim(), notes: $("notes").value.trim(), statut: $("statut").value,
+        tx.set(doc(db, "packs", u.serie), { modele: modEff, carte: $("carte").value.trim(), technicien: $("tech").value.trim(), notes: $("notes").value.trim(), statut: $("statut").value,
           monte_le: monte, modifie_le: now, cree_le: p?.cree_le || now, sav: p?.sav || [], vendu_le: p?.vendu_le || null, vente: p?.vente || null });
-        tx.set(doc(db, "packs_public", u.serie), { modele: u.modele, monte_le: monte });
+        tx.set(doc(db, "packs_public", u.serie), { modele: modEff, monte_le: monte });
         if (stk) { const q = { ...(stk.exists() ? stk.data().q || {} : {}) }; q[EMP_DEF] = (q[EMP_DEF] || 0) + 1; tx.set(stk.ref, { q });
           tx.set(doc(db, "mouvements", "AT-" + u.serie), { date: monte, le: now, code: codeStock, emplacement: EMP_DEF, qte: 1, type: "atelier", ref: u.serie, par: $("tech").value.trim() }); }
         if (nomc && nomc.exists()) (nomc.data().lignes || []).forEach((l, i) => tx.set(doc(db, "mouvements_comp", "AT-" + u.serie + "-" + i), { date: monte, le: now, code: l.comp, qte: -(+l.qte || 0), type: "atelier", produit: codeStock, ref: u.serie, par: $("tech").value.trim() }));
