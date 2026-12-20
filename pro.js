@@ -251,10 +251,10 @@ const jauge = (v, obj, txt) => { const p = obj ? v / obj * 100 : 0, c = p >= 100
 // ---------- premier usage : importer les fichiers Excel en un clic
 const bandeauImport = () => A() && !ACH.length ? `<div class="card" id="bandeau" style="margin-bottom:16px;border:2px solid var(--energie);background:#F1FBF5">
   <div class="h" style="font-size:20px">${I("dl")} Vos données Excel ne sont pas encore dans GreenBridge Pro</div>
-  <p style="margin:0 0 14px">Un seul fichier suffit : <b>IMPORTER_DANS_PRO.json</b> (dans le dossier « 2_a_garder_sur_votre_ordinateur » du zip). Il contient, déjà nettoyés : vos produits et prix de vente, <b>tous vos prix d'achat mois par mois</b>, les cellules 18650 et LiFePO4, BMS, câbles, filaments, la nomenclature, les envois, les 123 ventes, les apports et les dépenses.</p>
-  <label class="btn vif" style="cursor:pointer;min-height:54px;font-size:16px">${I("dl")} Choisir le fichier et importer<input type="file" id="fjB" accept=".json,application/json" hidden></label> <span id="resB" class="muted" style="margin-left:10px"></span></div>` : "";
+  <p style="margin:0 0 14px">Un seul fichier suffit : <b>GreenBridge_donnees_a_importer.xlsx</b>, votre fichier Excel prérempli (vous pouvez le corriger avant). Il contient, déjà nettoyés : vos produits et prix de vente, <b>tous vos prix d'achat mois par mois</b>, les cellules 18650 et LiFePO4, BMS, câbles, filaments, la nomenclature, les envois, les 123 ventes, les apports et les dépenses.</p>
+  <label class="btn vif" style="cursor:pointer;min-height:54px;font-size:16px">${I("dl")} Choisir le fichier et importer<input type="file" id="fjB" accept=".xlsx,.json" hidden></label> <span id="resB" class="muted" style="margin-left:10px"></span></div>` : "";
 function brancherImport() { const x = $("fjB"); if (!x) return; x.onchange = async () => { const f = x.files[0]; if (!f) return; $("resB").textContent = "Import en cours…";
-  try { const n = await importer(JSON.parse(await f.text())); await chargerBase(); toast(`Import terminé : ${n.x} lignes d'achat, ${n.k} composants, ${n.v} ventes.`); afficher(); } catch (e) { $("resB").innerHTML = `<b class="neg">Échec :</b> ${esc(e.message)}`; } }; }
+  try { const n = await importer(await lireFichier(f)); await chargerBase(); toast(`Import terminé : ${n.x} lignes d'achat, ${n.k} composants, ${n.v} ventes.`); afficher(); } catch (e) { $("resB").innerHTML = `<b class="neg">Échec :</b> ${esc(e.message)}`; } }; }
 
 // =====================================================================  TABLEAU DE BORD (associes)
 async function vAccueil(arg) {
@@ -1116,33 +1116,56 @@ async function vReglages(arg) {
   }
   if (ongletR === "import") {
     R.innerHTML = `<div class="card" style="max-width:760px"><div class="h">Importer l'historique de vos fichiers Excel</div>
-      <p>Choisissez le fichier <b>IMPORTER_DANS_PRO.json</b> fourni avec le site. Il contient, déjà nettoyés :</p>
+      <p>Choisissez le fichier Excel <b>GreenBridge_donnees_a_importer.xlsx</b> (préremplie avec vos données ; vous pouvez le corriger et le réimporter). Il contient, déjà nettoyés :</p>
       <ul style="line-height:1.8"><li>les <b>16 produits</b> et leurs prix (onglet « Prix de Ventes »)</li><li>les <b>prix d'achat unitaires mois par mois</b> (onglet « Achats produits »)</li><li>vos <b>objectifs</b>, les <b>composants</b> de votre nomenclature (CMP-01 à CMP-43 + cellules) et la composition de chaque produit (fichier « Déploiement 2027 »)</li><li>les <b>123 ventes</b> de mars à octobre 2026 (« données_ventes »)</li><li>les <b>46 apports</b> des associés et les <b>52 dépenses</b> (« Synthèse financière »)</li></ul>
       <p class="muted">Vous pouvez l'importer plusieurs fois sans créer de doublons. Les produits déjà modifiés dans le site gardent leur photo.</p>
-      <label>Fichier<input type="file" id="fj" accept=".json,application/json"></label><p id="res" class="muted"></p></div>`;
+      <label>Fichier Excel (ou .json)<input type="file" id="fj" accept=".xlsx,.json"></label><p id="res" class="muted"></p></div>`;
     $("fj").onchange = async () => { const f = $("fj").files[0]; if (!f) return; $("res").textContent = "Import en cours…";
-      try { const n = await importer(JSON.parse(await f.text())); $("res").innerHTML = `<b style="color:var(--A)">Import terminé :</b> ${n.p} produits, ${n.k} composants, ${n.x} lignes d'achat, ${n.e} envois, ${n.v} ventes, ${n.a} apports, ${n.d} dépenses.`; await chargerBase(); }
+      try { const n = await importer(await lireFichier(f)); $("res").innerHTML = `<b style="color:var(--A)">Import terminé :</b> ${n.p} produits, ${n.k} composants, ${n.x} lignes d'achat, ${n.e} envois, ${n.v} ventes, ${n.a} apports, ${n.d} dépenses.`; await chargerBase(); }
       catch (e) { $("res").innerHTML = `<b class="neg">Échec :</b> ${esc(e.message)}`; } };
   }
+}
+// lecture du fichier Excel « GreenBridge_donnees_a_importer.xlsx » (memes onglets que l'export)
+async function lireFichier(f) {
+  if (!/\.xlsx?$/i.test(f.name)) return JSON.parse(await f.text());
+  const X = await chargerXlsx(), wb = X.read(await f.arrayBuffer(), { type: "array" });
+  const T = n => wb.Sheets[n] ? X.utils.sheet_to_json(wb.Sheets[n], { defval: null, raw: true }) : [];
+  const p2 = n => String(n).padStart(2, "0"), d = v => { if (v === null || v === "") return null; if (typeof v === "number") { const o = X.SSF.parse_date_code(v); return o.y + "-" + p2(o.m) + "-" + p2(o.d); } const t = String(v).trim(); const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(t); return m ? m[3] + "-" + p2(m[2]) + "-" + p2(m[1]) : t.slice(0, 10); };
+  const n = v => v === null || v === "" || isNaN(String(v).replace(",", ".")) ? null : +String(v).replace(",", "."), t = v => v === null ? "" : String(v).trim(), oui = v => /^o/i.test(t(v));
+  const J = { produits: [], composants: [], nomenclatures: {}, achats: [], envois: [], ventes: [], apports: [], depenses: [], objectifs: null };
+  if (!wb.Sheets["Produits"] && !wb.Sheets["Achats"]) throw new Error("ce fichier Excel n'a pas les onglets attendus (Produits, Achats…)");
+  T("Produits").filter(r => r["Code"]).forEach((r, i) => J.produits.push({ code: t(r["Code"]).toUpperCase(), nom: t(r["Nom"]), categorie: t(r["Catégorie"]), prix_vente: n(r["Prix de vente (F)"]) || 0, ordre: n(r["Ordre"]) ?? 10 + i, cout: n(r["Prix d'achat kit (€)"]) !== null ? { achat_eur: n(r["Prix d'achat kit (€)"]) } : null }));
+  T("Composants").filter(r => r["Réf."]).forEach(r => J.composants.push({ code: t(r["Réf."]).toUpperCase(), nom: t(r["Désignation"]), categorie: t(r["Catégorie"]) || "Autre", unite: t(r["Unité"]) || "pièce", poids_g: n(r["Poids (g)"]) || 0, prix_ref: n(r["Prix de référence (F)"]) || 0, notes: t(r["Notes"]) }));
+  for (const r of T("Nomenclatures").filter(r => r["Produit"] && r["Composant"])) (J.nomenclatures[t(r["Produit"]).toUpperCase()] ||= { lignes: [], kit_lib: "", mo: 0, autres: 0, autres_lib: "", marge: 0.35 }).lignes.push({ comp: t(r["Composant"]).toUpperCase(), qte: n(r["Quantité par pièce"]) || 0 });
+  for (const r of T("Coûts produits").filter(r => r["Produit"])) Object.assign(J.nomenclatures[t(r["Produit"]).toUpperCase()] ||= { lignes: [] }, { kit_lib: t(r["Libellé du kit acheté"]), mo: n(r["Main d'œuvre / pièce (F)"]) || 0, autres: n(r["Autres frais / pièce (F)"]) || 0, autres_lib: t(r["Libellé autres frais"]), marge: (n(r["Marge cible (%)"]) ?? 35) / 100 });
+  T("Achats").filter(r => r["Réf."] && r["Date"]).forEach(r => J.achats.push({ date: d(r["Date"]), type: /^c/i.test(t(r["Type"])) ? "composant" : "produit", code: t(r["Réf."]).toUpperCase(), nom: t(r["Article"]), qte: n(r["Quantité"]), pu_eur: n(r["Prix unitaire (€)"]) || 0, fournisseur: t(r["Fournisseur"]) }));
+  T("Envois").filter(r => r["Référence"]).forEach(r => J.envois.push({ ref: t(r["Référence"]), mode: t(r["Mode"]) || "Avion", depart: d(r["Départ"]), arrivee: d(r["Arrivée"]), montant_eur: n(r["Frais (€)"]) || 0, payeur: t(r["Payé par"]) }));
+  T("Ventes").filter(r => r["Produit"] && r["Date"]).forEach(r => J.ventes.push({ date: d(r["Date"]), code: t(r["Produit"]).toUpperCase(), nom: t(r["Désignation"]) || t(r["Produit"]), montant: n(r["Montant (F)"]) || 0, vendeur: t(r["Vendeur"]), pays: t(r["Pays"]), commentaire: t(r["Commentaire"]), concu: !/^n/i.test(t(r["Conçu"])), encaisse: oui(r["Encaissé"]) }));
+  const fin = (nom, site) => T(nom).filter(r => r["Personne"] && (r["Montant (F)"] !== null || r["Montant (€)"] !== null)).map(r => ({ date: d(r["Date"]), categorie: t(r["Catégorie"]), libelle: t(r["Libellé"]), personne: t(r["Personne"]), montant_eur: n(r["Montant (€)"]), montant: Math.round(n(r["Montant (F)"]) ?? (n(r["Montant (€)"]) || 0) * CFG.taux), pays: t(r["Pays"]), ...(site ? { site: t(r["Site"]) } : {}) }));
+  J.apports = fin("Apports"); J.depenses = fin("Dépenses", true);
+  const ob = T("Objectifs"); if (ob.length) { J.objectifs = { ca_mensuel: 0, marge_pct: 0, produits: {} }; for (const r of ob) { const k = t(r["Objectif"]), v = n(r["Valeur"]) || 0; if (/^CA/i.test(k)) J.objectifs.ca_mensuel = v; else if (/^Marge/i.test(k)) J.objectifs.marge_pct = v; else if (/:/.test(k)) J.objectifs.produits[k.split(":").pop().trim().toUpperCase()] = v; } J.objectifs.remplacer = true; }
+  J.remplacer = true; return J;
 }
 async function importer(J) {
   if (!J.produits || !J.ventes) throw new Error("ce fichier n'est pas un historique GreenBridge");
   const ops = [];
   for (const p of J.produits) { ops.push([doc(db, "produits", p.code), { nom: p.nom, categorie: p.categorie, prix_vente: p.prix_vente, ordre: p.ordre, en_vente: true, garantie_mois: P[p.code]?.garantie_mois ?? 12 }, true]);
-    if (p.cout && p.cout.achat_eur !== undefined) ops.push([doc(db, "couts", p.code), { achat_eur: p.cout.achat_eur, nb_cellules: p.cout.nb_cellules, cout_cellule_eur: p.cout.cout_cellule_eur, valo_cellule_eur: p.cout.valo_cellule_eur, marge: p.cout.marge, autres_fcfa: 0 }, false]); }
+    if (p.cout && p.cout.achat_eur != null) { const cv = {}; for (const k of ["achat_eur", "nb_cellules", "cout_cellule_eur", "valo_cellule_eur", "marge"]) if (p.cout[k] != null) cv[k] = +p.cout[k]; ops.push([doc(db, "couts", p.code), cv, true]); } }
   J.ventes.forEach((v, i) => { const id = "H-" + String(i + 1).padStart(4, "0"), paye = v.encaisse ? v.montant : 0;
     ops.push([doc(db, "ventes", id), { num: id, date: v.date, le: v.date + "T12:00:00", vendeur: v.vendeur, pays: v.pays, client: { nom: "", tel: "" }, commentaire: v.commentaire, lignes: [{ code: v.code, nom: v.nom, qte: 1, pu: v.montant, serie: null, garantie_mois: 0 }],
       total: v.montant, paye, reste: v.montant - paye, paiements: paye ? [{ le: v.date + "T12:00:00", mode: "Historique Excel", montant: paye, par: v.vendeur }] : [], statut: !v.concu ? "commande" : v.encaisse ? "payee" : "credit", source: "import" }, false]); });
   J.apports.forEach((a, i) => ops.push([doc(db, "apports", "HA-" + String(i + 1).padStart(4, "0")), { ...a, montant_eur: a.montant_eur || null, source: "import" }, false]));
   J.depenses.forEach((a, i) => ops.push([doc(db, "depenses", "HD-" + String(i + 1).padStart(4, "0")), { ...a, montant_eur: a.montant_eur || null, source: "import" }, false]));
-  for (const k of (J.composants || [])) if (!COMP[k.code]) ops.push([doc(db, "composants", k.code), { nom: k.nom, categorie: k.categorie, unite: k.unite, poids_g: k.poids_g || 0, prix_ref: k.prix_ref || 0, seuil: 0, fournisseur: "", notes: k.notes || "" }, false]);
-  for (const [c, n] of Object.entries(J.nomenclatures || {})) if (!NOM[c]) ops.push([doc(db, "nomenclatures", c), n, false]);
+  for (const k of (J.composants || [])) if (J.remplacer || !COMP[k.code]) ops.push([doc(db, "composants", k.code), { nom: k.nom, categorie: k.categorie, unite: k.unite, poids_g: k.poids_g || 0, prix_ref: k.prix_ref || 0, seuil: 0, fournisseur: "", notes: k.notes || "" }, false]);
+  for (const [c, n] of Object.entries(J.nomenclatures || {})) if (J.remplacer || !NOM[c]) ops.push([doc(db, "nomenclatures", c), { lignes: n.lignes || [], kit_lib: n.kit_lib || "", mo: +n.mo || 0, autres: +n.autres || 0, autres_lib: n.autres_lib || "", marge: n.marge ?? 0.35 }, false]);
   (J.achats || []).forEach((a, i) => ops.push([doc(db, "achats", "HX-" + String(i + 1).padStart(4, "0")), { type: a.type || "produit", groupe: "XL-" + a.date + (a.fournisseur ? "-" + a.fournisseur.length : ""), fournisseur: a.fournisseur || "Excel « Achats produits » (" + moisDe(a.date.slice(0, 7)) + ")", date: a.date, code: a.code, nom: a.nom, qte: a.qte ?? null, pu: a.pu_eur, devise: "EUR", taux: CFG.taux, frais_u: 0,
     cout_u: Math.round(a.pu_eur * CFG.taux * 100) / 100, site: "Aliexpress", payeur: "", note: "Excel « Achats produits » : livraison mutualisée incluse", source: "import" }, true]));
   (J.envois || []).forEach((e, i) => ops.push([doc(db, "envois", "HE-" + String(i + 1).padStart(3, "0")), { ref: e.ref, mode: e.mode, transporteur: "", statut: "arrive", depart: e.depart, arrivee: e.arrivee, base: "poids",
     frais: [{ libelle: "Fret", montant: e.montant_eur, devise: "EUR" }], note: "Importé de la Synthèse financière (payé par " + e.payeur + "). Cochez les articles transportés pour répartir ses frais.", source: "import" }, true]));
-  if (J.objectifs && !(await getDoc(doc(db, "config", "objectifs"))).exists()) ops.push([doc(db, "config", "objectifs"), { ca_mensuel: J.objectifs.ca_mensuel, marge_pct: J.objectifs.marge_pct, produits: J.objectifs.produits }, false]);
-  for (let i = 0; i < ops.length; i += 400) { const b = writeBatch(db); for (const [r, d, m] of ops.slice(i, i + 400)) m ? b.set(r, d, { merge: true }) : b.set(r, d); await b.commit(); }
+  if (J.objectifs && (J.objectifs.remplacer || !(await getDoc(doc(db, "config", "objectifs"))).exists())) ops.push([doc(db, "config", "objectifs"), { ca_mensuel: J.objectifs.ca_mensuel, marge_pct: J.objectifs.marge_pct, produits: J.objectifs.produits }, false]);
+  const garder = new Set(ops.map(o => o[0].path || (o[0].name + "/" + o[0].id)));
+  for (const [col, pre] of [["achats", "HX-"], ["ventes", "H-"], ["apports", "HA-"], ["depenses", "HD-"], ["envois", "HE-"]]) for (const x of await toutes(col)) if (x.id.startsWith(pre) && !garder.has(col + "/" + x.id)) ops.push([doc(db, col, x.id), null, "suppr"]);
+  for (let i = 0; i < ops.length; i += 400) { const b = writeBatch(db); for (const [r, d, m] of ops.slice(i, i + 400)) m === "suppr" ? b.delete(r) : m ? b.set(r, d, { merge: true }) : b.set(r, d); await b.commit(); }
   await setDoc(doc(db, "config", "societe"), { associes: CFG.associes, emplacements: CFG.emplacements }, { merge: true });
   return { p: J.produits.length, v: J.ventes.length, a: J.apports.length, d: J.depenses.length, x: (J.achats || []).length, k: (J.composants || []).length, e: (J.envois || []).length };
 }
