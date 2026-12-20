@@ -333,7 +333,7 @@ async function vAccueil() {
   const parVend = {}; for (const v of P1.v) parVend[v.vendeur || "—"] = (parVend[v.vendeur || "—"] || 0) + v.total;
   const coulScore = S.score >= 70 ? "var(--A)" : S.score >= 45 ? "var(--B)" : "var(--R)", motScore = S.score >= 70 ? "en bonne santé" : S.score >= 45 ? "à surveiller" : "en difficulté";
   const kpi = (ic, cl, t, v, d, sous) => `<div class="card kpi"><div class="ic ${cl}">${I(ic)}</div><div><span>${t}</span><b>${v}</b><span>${d} ${sous || ""}</span></div></div>`;
-  V.innerHTML = bandeauImport() + entete("Tableau de bord", "Les chiffres de la période choisie, la santé de l'entreprise et les priorités.", `<a class="btn ghost" href="#/pilotage">${I("cible")} Pilotage et trésorerie</a><a class="btn vif" href="#/caisse">${I("caisse")} Caisse</a>`) +
+  V.innerHTML = bandeauImport() + entete("Tableau de bord", "Les chiffres de la période choisie, la santé de l'entreprise et les priorités.", `<button class="ghost" id="bPDF">${I("rapports")} Compte rendu PDF</button><a class="btn ghost" href="#/pilotage">${I("cible")} Pilotage</a><a class="btn vif" href="#/caisse">${I("caisse")} Caisse</a>`) +
   (rapportDu ? `<div class="alerte info" style="margin:0 0 16px">${I("rapports")}<div>Le rapport financier de <b>${moisDe(rapportDu)}</b> doit être téléchargé. <a href="#/rapports"><b>Ouvrir les rapports</b></a></div></div>` : "") +
   selecteurPeriode() +
   `<div class="grille" style="grid-template-columns:minmax(0,300px) minmax(0,1fr);gap:16px;margin-bottom:16px" id="g1">
@@ -371,6 +371,7 @@ async function vAccueil() {
   </div>`;
   if (matchMedia("(max-width:1100px)").matches) $("g1").style.gridTemplateColumns = "1fr";
   brancherPeriode(); brancherImport();
+  $("bPDF").onclick = () => compteRenduPDF(ms);
 }
 
 // =====================================================================  PILOTAGE : santé, trésorerie, BFR, stock détaillé
@@ -385,7 +386,7 @@ async function vPilotage() {
   const bas = enVente().filter(p => p.seuil > 0 && stockDe(p.code) <= p.seuil); if (bas.length) actions.push(["ko", "Rupture proche", bas.map(p => `${esc(p.nom)} (${stockDe(p.code)})`).join(", ") + " : prévoir une commande."]);
   const compBas = Object.values(COMP).filter(c => c.seuil > 0 && stockComp(c.code).stock <= c.seuil); if (compBas.length) actions.push(["moyen", "Composants à racheter", compBas.map(c => esc(c.nom)).join(", ")]);
   const ordre = { ko: 0, moyen: 1, ok: 2 }; actions.sort((a, b) => ordre[a[0]] - ordre[b[0]]);
-  V.innerHTML = entete("Pilotage et trésorerie", "Comment se porte GreenBridge, où est l'argent, et ce qu'il faut faire en priorité.", `<a class="btn ghost" href="#/accueil">${I("retour")} Tableau de bord</a><button class="ghost" id="bX">${I("dl")} Excel</button>`) +
+  V.innerHTML = entete("Pilotage et trésorerie", "Comment se porte GreenBridge, où est l'argent, et ce qu'il faut faire en priorité.", `<a class="btn ghost" href="#/accueil">${I("retour")} Tableau de bord</a><button class="ghost" id="bX">${I("dl")} Excel</button><button class="vif" id="bPDF">${I("rapports")} Compte rendu PDF</button>`) +
   selecteurPeriode() +
   `<div class="card" style="margin-bottom:16px"><div class="h">Priorités <small>générées à partir des chiffres</small></div>${actions.length ? `<div style="display:grid;gap:8px">${actions.map(([s, t, c], i) => `<div style="display:flex;gap:12px;align-items:flex-start;padding:10px 12px;border-radius:12px;background:${FOND[s]}"><b style="font:900 18px Archivo;color:${COUL[s]};min-width:22px">${i + 1}</b><div><b>${t}</b><div style="font-size:14px">${c}</div></div></div>`).join("")}</div>` : `<div class="alerte okk" style="margin:0">${I("ok")}<div>Aucun point bloquant : tous les indicateurs sont au vert.</div></div>`}</div>
   <div class="grille g4" style="margin-bottom:16px">${S.I.map(tuileSante).join("")}</div>
@@ -415,6 +416,7 @@ async function vPilotage() {
     <tr class="totaux"><td colspan="${lieux.length + 5}">Total immobilisé ${K.valRoute ? `(+ ${F(K.valRoute)} en route)` : ""}</td><td class="d">${F(K.valStock)}</td><td></td></tr></tbody></table></div></div>
   <div class="card"><div class="h">Créances clients <a class="btn ghost petit" href="#/credits">Voir et encaisser</a></div><div class="grille g4">${Object.entries(K.ages).map(([k, v], i) => `<div class="kpi"><div class="ic ${["", "or", "rouge", "rouge"][i]}">${I("credits")}</div><div><span>${k}</span><b>${F(v)}</b></div></div>`).join("")}</div></div>`;
   brancherPeriode();
+  $("bPDF").onclick = () => compteRenduPDF(ms);
   $("bX").onclick = () => classeur("GreenBridge_pilotage_" + aujourdhui(), [["Indicateurs", [["Indicateur", "Valeur", "Statut", "Explication", "Conseil"], ...S.I.map(x => [x[0], x[1], { ok: "Bon", moyen: "À surveiller", ko: "Mauvais" }[x[2]], x[3], x[4]]), [], ["Note de santé /100", S.score]]],
     ["Trésorerie et BFR", [["Poste", "Montant (F)"], ["Trésorerie estimée", Math.round(K.treso)], ["Objectif réserve " + mois + " mois", Math.round(K.reserveObj)], ["Besoin mensuel", Math.round(besoin)], ["Stock", Math.round(K.valStock)], ["Créances clients", Math.round(K.totCred)], ["BFR", Math.round(K.bfr)], ["En route", Math.round(K.valRoute)], ...Object.entries(K.ages).map(([k, v]) => ["Créances " + k, Math.round(v)])]],
     ["Stock valorisé", [["Article", "Type", "Catégorie", "Quantité", "En route", "Coût unitaire (F)", "Valeur (F)"], ...K.stP.map(x => [x.nom, "Produit", x.cat, x.q, "", Math.round(x.cu), Math.round(x.val)]), ...K.stC.map(x => [x.nom, "Composant", x.cat, x.q, x.route, Math.round(x.cu), Math.round(x.val)])]]]);
@@ -1127,6 +1129,133 @@ async function vAssocie(nom) {
   $("bX").onclick = () => classeur("GreenBridge_associe_" + nom, [["Apports", lignesFinance(s.a, "apports")], ["Achats et frais payés", lignesFinance(s.d, "depenses")], ...feuillesVentes(s.v)]);
 }
 
+// =====================================================================  COMPTE RENDU PDF (mise en page A4, « Enregistrer en PDF »)
+async function compteRenduPDF(ms) {
+  const w = window.open("", "_blank"); if (!w) return toast("Autorisez les fenêtres pop-up pour ce site.", 1);
+  w.document.write('<p style="font:16px sans-serif;padding:40px">Préparation du compte rendu…</p>');
+  const K = await chiffres(ms), S = sante(K), P1 = K.P1, P0 = K.P0, n = K.n, pm = P1.ca ? P1.marge / P1.ca * 100 : 0, obj = OBJ.ca_mensuel * n, mois = OBJ.reserve_mois ?? 3;
+  const per = libPeriode(ms), titre = "Compte rendu de gestion", genere = new Date().toLocaleString("fr-FR", { dateStyle: "long", timeStyle: "short" });
+  const ev = (a, b) => b ? `<span class="ev ${a >= b ? "up" : "down"}">${a >= b ? "▲" : "▼"} ${nf(Math.abs((a - b) / b * 100))} %</span>` : "";
+  const evD = (a, b) => b ? `<span class="ev ${a <= b ? "up" : "down"}">${a >= b ? "▲" : "▼"} ${nf(Math.abs((a - b) / b * 100))} %</span>` : "";
+  const mp = {}; for (const v of P1.v) for (const l of v.lignes) { const r = revient(l.code); mp[l.code] ||= { nom: l.nom, q: 0, ca: 0, m: 0, r }; mp[l.code].q += l.qte; mp[l.code].ca += l.qte * l.pu; mp[l.code].m += l.qte * (l.pu - (r ?? 0)); }
+  const mpL = Object.entries(mp).sort((a, b) => b[1].ca - a[1].ca);
+  const grp = (L, f, k) => { const o = {}; for (const x of L) o[f(x) || "—"] = (o[f(x) || "—"] || 0) + k(x); return Object.entries(o).sort((a, b) => b[1] - a[1]); };
+  const parVend = grp(P1.v, v => v.vendeur, v => v.total), parPays = grp(P1.v, v => v.pays, v => v.total);
+  const depP = K.dep.filter(d => ms.includes(cleMois(d.date))), appP = K.app.filter(a => ms.includes(cleMois(a.date)));
+  const depCat = grp(depP, d => d.categorie, d => d.montant);
+  const L12 = listeMois(12).reverse(), serie = L12.map(m => { const x = K.va.filter(v => cleMois(v.date) === m); return { l: moisCourt(m), v: x.reduce((s, v) => s + v.total, 0), v2: x.reduce((s, v) => s + v.paye, 0), on: ms.includes(m) }; });
+  let a0 = K.app.filter(x => (x.date || "") < L12[0] + "-01").reduce((s, x) => s + x.montant, 0), d0 = K.dep.filter(x => (x.date || "") < L12[0] + "-01").reduce((s, x) => s + x.montant, 0), e0 = K.va.filter(x => x.date < L12[0] + "-01").reduce((s, x) => s + x.paye, 0); const TR = [];
+  for (const m of L12) { a0 += K.app.filter(x => cleMois(x.date) === m).reduce((s, x) => s + x.montant, 0); d0 += K.dep.filter(x => cleMois(x.date) === m).reduce((s, x) => s + x.montant, 0); e0 += K.va.filter(x => cleMois(x.date) === m).reduce((s, x) => s + x.paye, 0); TR.push(a0 - d0 + e0); }
+  const assoc = CFG.associes.map(nm => [nm, statsAssoc(nm, K.app, K.dep, K.va, K.totApp)]);
+  const vendu = c => P1.v.reduce((s, v) => s + v.lignes.filter(l => l.code === c).reduce((a, l) => a + l.qte, 0), 0);
+  const objP = Object.entries(OBJ.produits || {}).filter(([, q]) => q > 0);
+  const stock = [...K.stP.map(x => ({ ...x, t: "Produit" })), ...K.stC.map(x => ({ ...x, t: "Composant" }))].filter(x => x.val > 0).sort((a, b) => b.val - a.val);
+  const coul = { ok: "#1E7A46", moyen: "#C79A1E", ko: "#B4441C" }, mot = S.score >= 70 ? "En bonne santé" : S.score >= 45 ? "À surveiller" : "En difficulté", cs = S.score >= 70 ? "#3FE08F" : S.score >= 45 ? "#E2C46A" : "#FF9A7A";
+  const actions = S.I.filter(x => x[2] !== "ok" && x[4]).map(x => [x[2], x[0], x[4]]);
+  const jg = (t, v, o) => { const p = o ? v / o * 100 : 0, c = p >= 100 ? "#1E7A46" : p >= 70 ? "#C79A1E" : "#B4441C"; return `<div class="jg"><div><span>${t}</span><b style="color:${c}">${o ? nf(p) + " %" : "—"}</b></div><i><u style="width:${Math.min(100, p)}%;background:${c}"></u></i></div>`; };
+  const kp = (t, v, s) => `<div class="kp"><span>${t}</span><b>${v}</b><small>${s || "&nbsp;"}</small></div>`;
+  const pied = (num, sec) => `<footer><span>GreenBridge Technologies · ${esc(titre)} · ${esc(per)}</span><span>${esc(sec)} · page ${num}</span></footer>`;
+  const ent = (num, t, sous) => `<header><div class="lg">GREENBRIDGE<small>TECHNOLOGIES</small></div><div class="hr"><span>${String(num).padStart(2, "0")}</span>${t}</div></header><h1>${t}</h1>${sous ? `<p class="intro">${sous}</p>` : ""}`;
+  const resume = [
+    `Sur ${esc(per)}, GreenBridge a vendu <b>${nf(P1.art)} articles</b> pour <b>${F(P1.ca)}</b>${obj ? `, soit <b>${nf(P1.ca / obj * 100)} %</b> de l'objectif de ${F(obj)}` : ""}${P0.ca ? ` (${P1.ca >= P0.ca ? "+" : "−"}${nf(Math.abs((P1.ca - P0.ca) / P0.ca * 100))} % par rapport à la période précédente)` : ""}.`,
+    `La marge brute atteint <b>${F(P1.marge)}</b>, soit <b>${nf(pm)} %</b> du chiffre d'affaires (objectif ${nf(OBJ.marge_pct || 35)} %), et couvre <b>${K.fixesM ? nf(P1.marge / (K.fixesM * n) * 100) : "—"} %</b> des charges fixes prévues.`,
+    `<b>${F(P1.enc)}</b> ont été encaissés sur la période. Au total, <b>${F(K.totCred)}</b> restent dus par les clients, dont ${F(K.ages["+90 j"])} depuis plus de 90 jours.`,
+    `La trésorerie estimée est de <b>${F(K.treso)}</b>, soit <b>${K.besoinMois ? nf(K.treso / K.besoinMois, 1) : "—"} mois</b> de charges, pour un objectif de ${mois} mois. Le stock représente ${F(K.valStock)} immobilisés.`];
+  const html = `<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><title>GreenBridge · ${esc(titre)} · ${esc(per)}</title>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@700;800;900&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{--vert:#0F3B2A;--vert2:#1A5440;--vert3:#24704F;--or:#E2C46A;--energie:#3FE08F;--A:#1E7A46;--B:#C79A1E;--R:#B4441C}
+@page{size:A4;margin:0}*{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+body{margin:0;background:#8a8f8b;font:10pt/1.45 Inter,Arial,sans-serif;color:#0F2A1F}
+.page{width:210mm;height:297mm;margin:10mm auto;background:#fff;position:relative;padding:16mm 16mm 20mm;overflow:hidden;page-break-after:always;box-shadow:0 6px 30px rgba(0,0,0,.25)}
+@media print{body{background:#fff}.page{margin:0;box-shadow:none}.barre-outils{display:none}}
+h1{font:800 22pt/1.1 Archivo,Arial;margin:4mm 0 2mm;letter-spacing:-.01em}h2{font:800 12.5pt Archivo,Arial;margin:6mm 0 2.5mm;color:#0F3B2A}
+.intro{color:#5E6B64;margin:0 0 4mm;font-size:10pt}
+header{display:flex;justify-content:space-between;align-items:center;border-bottom:1.5px solid #0F3B2A;padding-bottom:3mm}
+.lg{font:800 10pt Archivo,Arial,sans-serif;letter-spacing:.24em}.lg small{display:block;font-size:6pt;letter-spacing:.5em;color:#B8962E}
+.hr{font:700 8.5pt Inter,Arial,sans-serif;color:#5E6B64;display:flex;gap:6px;align-items:center}.hr span{background:#0F3B2A;color:#fff;border-radius:4px;padding:1px 6px;font-weight:800}
+footer{position:absolute;left:16mm;right:16mm;bottom:9mm;display:flex;justify-content:space-between;font-size:7.5pt;color:#8A948E;border-top:1px solid #E4DFD0;padding-top:2.5mm}
+.g2{display:grid;grid-template-columns:1fr 1fr;gap:5mm}.g4{display:grid;grid-template-columns:repeat(4,1fr);gap:3mm}.g3{display:grid;grid-template-columns:repeat(3,1fr);gap:3mm}
+.kp{border:1px solid #E4DFD0;border-radius:3mm;padding:3mm 3.5mm;display:grid;gap:.5mm;background:#FBFAF6}.kp span{font-size:7.5pt;color:#5E6B64;text-transform:uppercase;letter-spacing:.05em}
+.kp b{font:800 13.5pt Archivo,Arial,sans-serif;white-space:nowrap}.kp small{font-size:7.5pt;color:#5E6B64}
+.ev{font-weight:700;font-size:7.5pt}.ev.up{color:#1E7A46}.ev.down{color:#B4441C}
+.box{border:1px solid #E4DFD0;border-radius:3mm;padding:4mm}
+.jg{margin-bottom:2.6mm}.jg div{display:flex;justify-content:space-between;font-size:8.5pt;margin-bottom:1mm}.jg i{display:block;height:2.2mm;border-radius:2mm;background:#ECE8DC;overflow:hidden}.jg u{display:block;height:100%;text-decoration:none}
+table{width:100%;border-collapse:collapse;font-size:8.5pt}th{background:#0F3B2A;color:#fff;text-align:left;padding:1.8mm 2mm;font-size:7.3pt;text-transform:uppercase;letter-spacing:.04em;font-weight:700}
+td{padding:1.6mm 2mm;border-bottom:1px solid #EFEBE0}tr:nth-child(even) td{background:#FBFAF6}.d{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+tr.tot td{font-weight:800;border-top:1.5px solid #0F3B2A;background:#F1F8F3}
+.neg{color:#B4441C}.pos{color:#1E7A46}.muted{color:#5E6B64}
+.resume p{margin:0 0 2.6mm;font-size:10.5pt;line-height:1.55}
+.sante{display:grid;grid-template-columns:repeat(4,1fr);gap:3mm}.st{border-radius:3mm;padding:3mm;border-top:1.2mm solid;background:#FBFAF6}.st span{font-size:7.5pt;color:#5E6B64}.st b{display:block;font:800 13pt Archivo,Arial,sans-serif;margin:1mm 0}.st small{font-size:7.5pt;line-height:1.35;display:block}
+.prio{display:flex;gap:3mm;align-items:flex-start;padding:2.6mm 3mm;border-radius:2.5mm;margin-bottom:2mm}.prio b.n{font:900 12pt Archivo,Arial,sans-serif;min-width:5mm}
+.legende{display:flex;flex-wrap:wrap;gap:2mm 5mm;font-size:7.5pt;color:#5E6B64;margin-top:1.5mm}.legende i{display:inline-block;width:2.4mm;height:2.4mm;border-radius:.6mm;margin-right:1mm;vertical-align:-.2mm}
+/* couverture */
+.cover{background:linear-gradient(160deg,#0F3B2A 0%,#123F2E 55%,#1A5440 100%);color:#fff;padding:22mm 20mm}
+.cover .lg{font-size:15pt}.cover h1,.cover .per,.cover b{font-family:Archivo,Arial,sans-serif}.cover .lg small{font-size:7.5pt;color:#E2C46A}
+.cover .t{position:absolute;left:20mm;right:20mm;top:88mm}.cover .t span{font-size:9pt;letter-spacing:.3em;text-transform:uppercase;color:#E2C46A}
+.cover h1{font-size:38pt;margin:5mm 0 4mm;line-height:1.02}.cover .per{font:700 15pt Archivo,Arial,sans-serif;color:#CFE3D6}
+.cover .score{position:absolute;left:20mm;right:20mm;bottom:38mm;display:flex;gap:8mm;align-items:center;border-top:1px solid rgba(255,255,255,.18);padding-top:8mm}
+.cover .score b{font:900 30pt Archivo,Arial,sans-serif}.cover .meta{position:absolute;left:20mm;right:20mm;bottom:16mm;font-size:8pt;color:#9FB3A6;display:flex;justify-content:space-between}
+.cover .orbe{position:absolute;right:-40mm;top:-30mm;width:150mm;height:150mm;border-radius:50%;background:radial-gradient(circle,rgba(63,224,143,.28),transparent 65%)}
+@media print{.barre-outils{display:none!important}}
+.barre-outils{position:fixed;top:12px;right:12px;display:flex;gap:8px;z-index:9}.barre-outils button{font:700 14px Inter;padding:10px 16px;border-radius:10px;border:0;background:#3FE08F;color:#0F3B2A;cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,.25)}
+</style></head><body>
+<div class="barre-outils"><button onclick="window.print()">Enregistrer en PDF / imprimer</button></div>
+
+<section class="page cover"><div class="orbe"></div><div class="lg">GREENBRIDGE<small>TECHNOLOGIES</small></div>
+  <div class="t"><span>Confidentiel · associés</span><h1>${titre}</h1><div class="per">${esc(per)}</div></div>
+  <div class="score"><svg viewBox="0 0 120 120" width="105" height="105"><circle cx="60" cy="60" r="50" fill="none" stroke="rgba(255,255,255,.15)" stroke-width="11"/><circle cx="60" cy="60" r="50" fill="none" stroke="${cs}" stroke-width="11" stroke-linecap="round" stroke-dasharray="${S.score * 3.14} 400" transform="rotate(-90 60 60)"/><text x="60" y="69" text-anchor="middle" font-size="31" font-weight="900" fill="#fff" font-family="Archivo,Arial">${S.score}</text></svg>
+    <div><div style="font-size:8.5pt;color:#CFE3D6;letter-spacing:.2em;text-transform:uppercase">Santé de l'entreprise</div><b>${mot}</b><div style="color:#CFE3D6;font-size:9.5pt">Chiffre d'affaires ${F(P1.ca)} · marge ${nf(pm)} % · trésorerie ${K.besoinMois ? nf(K.treso / K.besoinMois, 1) : "—"} mois</div></div></div>
+  <div class="meta"><span>${esc(CFG.adresse)} · ${esc(CFG.site)}</span><span>Généré le ${genere} par ${esc(MOI.nom)}</span></div></section>
+
+<section class="page">${ent(1, "Synthèse", "L'essentiel de la période en quatre phrases, les chiffres clés et l'atteinte des objectifs.")}
+  <div class="box resume" style="background:#F1F8F3;border-color:#CFE3D6">${resume.map(p => `<p>${p}</p>`).join("")}</div>
+  <h2>Chiffres clés</h2><div class="g4">
+    ${kp("Chiffre d'affaires", F(P1.ca), ev(P1.ca, P0.ca) + " vs période préc.")}${kp("Marge brute", `<i style="font-style:normal" class="${P1.marge < 0 ? "neg" : ""}">${F(P1.marge)}</i>`, nf(pm) + " % du CA")}${kp("Encaissé", F(P1.enc), P1.ca ? nf(P1.enc / P1.ca * 100) + " % des ventes" : "")}${kp("Articles vendus", nf(P1.art), ev(P1.art, P0.art) + (P1.v.length ? " · panier " + F(P1.ca / P1.v.length) : ""))}
+    ${kp("Dépenses", F(P1.dep), evD(P1.dep, P0.dep))}${kp("Apports associés", F(P1.app), "sur la période")}${kp("Reste à encaisser", F(K.totCred), K.ages["+90 j"] ? F(K.ages["+90 j"]) + " à +90 j" : "")}${kp("Trésorerie estimée", F(K.treso), K.besoinMois ? nf(K.treso / K.besoinMois, 1) + " mois de charges" : "")}</div>
+  <h2>Objectifs</h2><div class="g2"><div>${obj ? jg(`Chiffre d'affaires · ${F(P1.ca)} / ${F(obj)}`, P1.ca, obj) : ""}${OBJ.marge_pct ? jg(`Taux de marge · ${nf(pm)} % / ${nf(OBJ.marge_pct)} %`, pm, OBJ.marge_pct) : ""}${K.fixesM ? jg(`Marge / charges fixes · ${F(P1.marge)} / ${F(K.fixesM * n)}`, P1.marge, K.fixesM * n) : ""}${jg(`Réserve ${mois} mois · ${F(K.treso)} / ${F(K.reserveObj)}`, K.treso, K.reserveObj)}</div>
+    <div>${objP.slice(0, 8).map(([c, q]) => jg(`${esc(P[c]?.nom || c)} · ${vendu(c)} / ${q * n}`, vendu(c), q * n)).join("")}</div></div>
+  ${pied(1, "Synthèse")}</section>
+
+<section class="page">${ent(2, "Ventes et rentabilité", "Ce qui a été vendu, à quel prix, et ce que chaque produit a rapporté une fois son prix de revient déduit.")}
+  <h2>Ventes sur 12 mois</h2>${gBarres(serie, { obj: OBJ.ca_mensuel, h: 150 })}<div class="legende"><span><i style="background:#3FE08F"></i>Vendu</span><span><i style="background:#24704F"></i>Encaissé</span><span><i style="background:#B4441C"></i>Objectif mensuel</span><span>Mois en gras : période du rapport</span></div>
+  <h2>Marge par produit</h2><table><thead><tr><th>Produit</th><th class="d">Vendus</th><th class="d">CA</th><th class="d">Prix moyen</th><th class="d">Revient u.</th><th class="d">Marge u.</th><th class="d">Marge totale</th><th class="d">Taux</th></tr></thead><tbody>
+  ${mpL.slice(0, 12).map(([c, x]) => { const pu = x.ca / x.q; return `<tr><td><b>${esc(x.nom)}</b></td><td class="d">${x.q}</td><td class="d">${F(x.ca)}</td><td class="d">${F(pu)}</td><td class="d">${x.r !== null ? F(x.r) : "—"}</td><td class="d ${x.r !== null && pu - x.r < 0 ? "neg" : "pos"}">${x.r !== null ? F(pu - x.r) : "—"}</td><td class="d"><b>${F(x.m)}</b></td><td class="d">${x.ca ? nf(x.m / x.ca * 100) + " %" : ""}</td></tr>`; }).join("") || '<tr><td colspan="8" class="muted">Aucune vente sur la période.</td></tr>'}
+  <tr class="tot"><td>Total</td><td class="d">${nf(P1.art)}</td><td class="d">${F(P1.ca)}</td><td></td><td></td><td></td><td class="d">${F(P1.marge)}</td><td class="d">${nf(pm)} %</td></tr></tbody></table>
+  <div class="g2" style="margin-top:2mm"><div><h2>Par vendeur</h2><table><tbody>${parVend.map(([k, v]) => `<tr><td>${esc(k)}</td><td class="d">${F(v)}</td><td class="d muted">${P1.ca ? nf(v / P1.ca * 100) + " %" : ""}</td></tr>`).join("") || '<tr><td class="muted">—</td></tr>'}</tbody></table></div><div><h2>Par pays</h2><table><tbody>${parPays.map(([k, v]) => `<tr><td>${esc(k)}</td><td class="d">${F(v)}</td><td class="d muted">${P1.ca ? nf(v / P1.ca * 100) + " %" : ""}</td></tr>`).join("") || '<tr><td class="muted">—</td></tr>'}</tbody></table></div></div>
+  ${pied(2, "Ventes et rentabilité")}</section>
+
+<section class="page">${ent(3, "Trésorerie et fonds de roulement", `Objectif des associés : garder ${mois} mois de charges d'avance, en plus de l'argent bloqué dans le stock et chez les clients.`)}
+  <div class="g4">${kp("Trésorerie estimée", F(K.treso), "apports + encaissé − dépenses")}${kp(`Objectif ${mois} mois`, F(K.reserveObj), F(K.besoinMois) + " par mois")}${kp("Couverture", (K.besoinMois ? nf(K.treso / K.besoinMois, 1) : "—") + " mois", `<span class="${K.treso >= K.reserveObj ? "pos" : "neg"}">${K.treso >= K.reserveObj ? "objectif atteint" : "manque " + F(K.reserveObj - K.treso)}</span>`)}${kp("Autonomie", K.runway ? nf(K.runway, 1) + " mois" : "∞", K.runway ? "au rythme actuel" : "encaissements ≥ dépenses")}</div>
+  <h2>Évolution de la trésorerie</h2>${gCourbes([{ nom: "Trésorerie", coul: "#1E7A46", v: TR }, { nom: `Objectif ${mois} mois`, coul: "#B4441C", v: TR.map(() => K.reserveObj) }], L12.map(moisCourt), { h: 175 })}
+  <div class="g2"><div><h2>Besoin en fonds de roulement</h2><table><tbody><tr><td>Stock au prix de revient</td><td class="d">${F(K.valStock)}</td></tr><tr><td>+ Créances clients</td><td class="d">${F(K.totCred)}</td></tr><tr><td>− Dettes fournisseurs</td><td class="d">0 F</td></tr><tr class="tot"><td>BFR</td><td class="d">${F(K.bfr)}</td></tr><tr><td>Marchandises en route</td><td class="d">${F(K.valRoute)}</td></tr><tr><td>Jours de stock</td><td class="d">${K.joursStock !== null ? nf(K.joursStock) + " j" : "—"}</td></tr></tbody></table></div>
+    <div><h2>Créances clients par ancienneté</h2><table><tbody>${Object.entries(K.ages).map(([k, v]) => `<tr><td>${k}</td><td class="d ${v && /90|61/.test(k) ? "neg" : ""}">${F(v)}</td></tr>`).join("")}<tr class="tot"><td>Total dû</td><td class="d">${F(K.totCred)}</td></tr></tbody></table>
+      <p class="muted" style="font-size:8pt;margin-top:2mm">Les ventes de plus de 60 jours doivent être relancées en priorité.</p></div></div>
+  ${pied(3, "Trésorerie")}</section>
+
+<section class="page">${ent(4, "Stock, dépenses et associés")}
+  <h2>Valeur du stock <span class="muted" style="font:500 9pt Inter">${F(K.valStock)}${K.valRoute ? " · + " + F(K.valRoute) + " en route" : ""}</span></h2>
+  <table><thead><tr><th>Article</th><th>Type</th><th class="d">Quantité</th><th class="d">Coût unitaire</th><th class="d">Valeur</th><th class="d">Part</th></tr></thead><tbody>
+  ${stock.slice(0, 10).map(x => `<tr><td><b>${esc(x.nom)}</b></td><td class="muted">${x.t}</td><td class="d">${nf(x.q)}</td><td class="d">${F(x.cu)}</td><td class="d"><b>${F(x.val)}</b></td><td class="d">${K.valStock ? nf(x.val / K.valStock * 100) + " %" : ""}</td></tr>`).join("") || '<tr><td colspan="6" class="muted">Aucun stock valorisé.</td></tr>'}</tbody></table>
+  <div class="g2"><div><h2>Dépenses de la période <span class="muted" style="font:500 9pt Inter">${F(P1.dep)}</span></h2>${depCat.length ? gDonut(depCat) : '<p class="muted">Aucune dépense.</p>'}</div>
+    <div><h2>Apports de la période <span class="muted" style="font:500 9pt Inter">${F(P1.app)}</span></h2><table><tbody>${grp(appP, a => a.personne, a => a.montant).map(([k, v]) => `<tr><td>${esc(k)}</td><td class="d">${F(v)}</td></tr>`).join("") || '<tr><td class="muted">Aucun apport.</td></tr>'}</tbody></table></div></div>
+  <h2>Associés (depuis le début)</h2><table><thead><tr><th>Associé</th><th class="d">Apports</th><th class="d">Part</th><th class="d">Achats et frais payés</th><th class="d">Ventes suivies</th><th class="d">Encaissé</th><th class="d">À solder</th></tr></thead><tbody>
+  ${assoc.map(([nm, s]) => `<tr><td><b>${esc(nm)}</b></td><td class="d">${F(s.apports)}</td><td class="d">${nf(s.part, 1)} %</td><td class="d">${F(s.paye)}</td><td class="d">${F(s.ca)}</td><td class="d">${F(s.enc)}</td><td class="d ${s.solder ? "neg" : ""}">${F(s.solder)}</td></tr>`).join("")}
+  <tr class="tot"><td>Total</td><td class="d">${F(K.totApp)}</td><td class="d">100 %</td><td class="d">${F(assoc.reduce((t, [, s]) => t + s.paye, 0))}</td><td class="d">${F(assoc.reduce((t, [, s]) => t + s.ca, 0))}</td><td class="d">${F(assoc.reduce((t, [, s]) => t + s.enc, 0))}</td><td class="d">${F(assoc.reduce((t, [, s]) => t + s.solder, 0))}</td></tr></tbody></table>
+  ${pied(4, "Stock, dépenses et associés")}</section>
+
+<section class="page">${ent(5, "Santé et priorités", "Note calculée sur 7 indicateurs ; les priorités sont classées de la plus urgente à la moins urgente.")}
+  <div class="sante">${S.I.map(([t, v, s, e]) => `<div class="st" style="border-color:${coul[s]}"><span>${t}</span><b style="color:${coul[s]}">${v}</b><small>${e}</small></div>`).join("")}
+    <div class="st" style="border-color:${cs};background:#0F3B2A;color:#fff"><span style="color:#CFE3D6">Note globale</span><b style="color:#fff">${S.score} / 100</b><small style="color:#CFE3D6">${mot}</small></div></div>
+  <h2>Priorités pour la période suivante</h2>${actions.length ? actions.map(([s, t, c], i) => `<div class="prio" style="background:${s === "ko" ? "#FBE6DC" : "#FBF2D5"}"><b class="n" style="color:${coul[s]}">${i + 1}</b><div><b>${t}</b><div style="font-size:9pt">${c}</div></div></div>`).join("") : '<div class="prio" style="background:#E6F5EC"><b class="n">✓</b><div>Tous les indicateurs sont au vert.</div></div>'}
+  <div class="box" style="margin-top:6mm;font-size:8pt;color:#5E6B64"><b style="color:#0F2A1F">Méthode.</b> Prix de revient : moyenne pondérée des achats (transport compris) et nomenclature de chaque produit. Trésorerie estimée : apports des associés + ventes encaissées − dépenses, depuis le début. Besoin mensuel : le plus élevé entre les charges fixes prévues et la moyenne des dépenses des 3 derniers mois complets. Montants en francs CFA (1 € = ${nf(CFG.taux, 3)} F).</div>
+  <div style="display:flex;justify-content:space-between;margin-top:14mm;font-size:9pt"><div>Établi par <b>${esc(MOI.nom)}</b><br><span class="muted">${genere}</span></div><div style="text-align:right">Visa des associés<br><span class="muted">${CFG.associes.map(esc).join(" · ")}</span></div></div>
+  ${pied(5, "Santé et priorités")}</section>
+<script>document.fonts && document.fonts.ready.then(()=>setTimeout(()=>window.print(),400));</script>
+</body></html>`;
+  w.document.open(); w.document.write(html); w.document.close();
+}
+
 // =====================================================================  RAPPORTS (Excel mensuel obligatoire)
 const COLS_V = ["N°", "Date", "Vendeur", "Point de vente", "Pays", "Client", "Téléphone", "Produits", "Total (F)", "Payé (F)", "Reste (F)", "Statut", "Modes de paiement", "Commentaire"];
 function feuillesVentes(vs) {
@@ -1168,7 +1297,8 @@ async function verifierRapport() {
     const n = (await getCountFromServer(query(collection(db, "ventes"), where("date", "<", cur + "-01")))).data().count; if (!n) return;
     rapportDu = prev; menu((location.hash.split("/")[1] || "accueil").split("?")[0]);
     const d = fenetre(`<h2>Rapport financier de ${moisDe(prev)}</h2><p>Nouveau mois : le rapport Excel de <b>${moisDe(prev)}</b> (ventes, marges, dépenses, apports, stock) doit être téléchargé avant de continuer.</p><p class="muted">Rangez-le dans le dossier partagé des associés : c'est aussi votre sauvegarde.</p>
-      <div class="pied"><button class="vif" id="bRap" style="min-height:52px">${I("dl")} Télécharger le rapport</button></div>`, true);
+      <div class="pied"><button class="ghost" id="bPdfI" style="min-height:52px">${I("rapports")} Compte rendu PDF</button><button class="vif" id="bRap" style="min-height:52px">${I("dl")} Télécharger le rapport</button></div>`, true);
+    d.querySelector("#bPdfI").onclick = () => compteRenduPDF([prev]);
     d.querySelector("#bRap").onclick = async ev => { ev.target.disabled = true; try { await rapportMois(prev); fermer(); afficher(); } catch (e) { toast("Échec : " + e.message, 1); ev.target.disabled = false; } };
   } catch (e) { console.warn(e); }
 }
@@ -1177,10 +1307,14 @@ async function vRapports(arg) {
   const ex = {}; (await toutes("exports")).filter(x => x.id.startsWith("pro-")).forEach(x => ex[x.id.slice(4)] = x);
   const liste = []; for (let m = cur, i = 0; i < 12; i++, m = moisPrecedent(m)) liste.push(m);
   V.innerHTML = entete("Rapports", "Chaque début de mois, le rapport financier du mois précédent est obligatoire.", `<button class="ghost" id="bTout">${I("dl")} Sauvegarde complète</button>`) +
-  `<div class="grille g2"><div class="card"><div style="display:grid;gap:4px">${liste.map(m => `<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 4px;border-bottom:1px solid var(--line2)"><b>${moisDe(m)}</b><span>${m === cur ? '<span class="puce bleu">en cours</span>' : ex[m] ? `<span class="puce">${I("ok")} ${dateFr(ex[m].le)} · ${esc(ex[m].par)}</span>` : '<span class="puce or">à faire</span>'} <button class="ghost petit" data-m="${m}">${I("dl")} Excel</button></span></div>`).join("")}</div></div>
-  <div class="card"><div class="h">Contenu du rapport</div><ul style="line-height:1.9;margin:0"><li><b>Résumé</b> : CA, encaissé, marge brute, dépenses, apports, cumul, produits vendus</li><li><b>Ventes</b> et <b>Lignes de vente</b> avec coûts et marges</li><li><b>Dépenses</b> et <b>Apports</b> du mois</li><li><b>Stock</b> en fin de mois et sa valeur</li></ul>
+  `<div class="grille g2"><div class="card"><div style="display:grid;gap:4px">${liste.map(m => `<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 4px;border-bottom:1px solid var(--line2)"><b>${moisDe(m)}</b><span>${m === cur ? '<span class="puce bleu">en cours</span>' : ex[m] ? `<span class="puce">${I("ok")} ${dateFr(ex[m].le)} · ${esc(ex[m].par)}</span>` : '<span class="puce or">à faire</span>'} <button class="ghost petit" data-m="${m}">${I("dl")} Excel</button> <button class="vif petit" data-pdf="${m}">${I("rapports")} PDF</button></span></div>`).join("")}</div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px"><button class="ghost petit" data-pdfs="3">PDF des 3 derniers mois</button><button class="ghost petit" data-pdfs="12">PDF des 12 derniers mois</button><button class="ghost petit" data-pdfs="an">PDF de l'année ${cur.slice(0, 4)}</button></div></div>
+  <div class="card"><div class="h">Compte rendu PDF</div><p style="margin:0 0 10px">Document de 6 pages mis en page pour les associés : couverture, synthèse, ventes et rentabilité, trésorerie et BFR, stock, dépenses et associés, santé et priorités. Bouton <b>PDF</b> à côté de chaque mois, puis « Enregistrer au format PDF ».</p>
+    <div class="h">Contenu du fichier Excel</div><ul style="line-height:1.9;margin:0"><li><b>Résumé</b> : CA, encaissé, marge brute, dépenses, apports, cumul, produits vendus</li><li><b>Ventes</b> et <b>Lignes de vente</b> avec coûts et marges</li><li><b>Dépenses</b> et <b>Apports</b> du mois</li><li><b>Stock</b> en fin de mois et sa valeur</li></ul>
     <p class="muted">La sauvegarde complète contient tout l'historique : ventes, dépenses, apports, produits et stock.</p></div></div>`;
   V.querySelectorAll("[data-m]").forEach(b => b.onclick = async () => { b.disabled = true; await rapportMois(b.dataset.m); afficher(); });
+  V.querySelectorAll("[data-pdf]").forEach(b => b.onclick = () => compteRenduPDF([b.dataset.pdf]));
+  V.querySelectorAll("[data-pdfs]").forEach(b => b.onclick = () => { const k = b.dataset.pdfs, L = listeMois(13).slice(1).reverse(); compteRenduPDF(k === "an" ? listeMois(12).filter(m => m.startsWith(cur.slice(0, 4))).reverse() : L.slice(-(+k))); });
   $("bTout").onclick = async () => { const [vs, dep, app] = await Promise.all([toutes("ventes"), toutes("depenses"), toutes("apports")]);
     await classeur("GreenBridge_sauvegarde_" + aujourdhui(), [...feuillesVentes(vs.sort((a, b) => a.date.localeCompare(b.date))), ["Dépenses", lignesFinance(dep, "depenses")], ["Apports", lignesFinance(app, "apports")],
       ["Produits", [["Code", "Nom", "Catégorie", "Prix de vente", "Prix de revient", "Achat (€)", "Cellules", "Garantie"], ...tri(P).map(p => [p.code, p.nom, p.categorie, p.prix_vente || "", revient(p.code) || "", C[p.code]?.achat_eur || "", C[p.code]?.nb_cellules || "", p.garantie_mois || ""])]]]); };
