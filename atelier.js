@@ -1,6 +1,6 @@
 // GreenBridge - ATELIER : lots de cellules, tests, montage des packs, rapports mensuels, catalogue
 import { collection, doc, getDoc, getDocs, query, where, orderBy, limit, getCountFromServer } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
-import { setDoc, updateDoc, deleteDoc, runTransaction, writeBatch, demarrerJournal, pageVue } from "./journal.js?v=1";
+import { setDoc, updateDoc, deleteDoc, runTransaction, writeBatch, demarrerJournal, pageVue } from "./journal.js?v=2";
 import { signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import { db, auth, serie, grade, pct, esc, nf, aujourdhui, MOIS, PRODUITS_DEFAUT, FORMATS_DEFAUT } from "./gb-commun.js";
 

@@ -4,7 +4,8 @@
 import { doc, setDoc as _set, updateDoc as _upd, deleteDoc as _del, runTransaction as _tx, writeBatch as _wb } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { db } from "./gb-commun.js";
 
-let QUI = null, APP = "pro", PAGE = () => "", FILE = [], MIN = null, SESS = null;
+let QUI = null, APP = "pro", PAGE = () => "", FILE = [], MIN = null, SESS = null, ABONNES = [];
+export const surEcriture = f => ABONNES.push(f);
 const IGNORE = /^(journal|sessions|compteurs|exports)\//;
 const resume = d => {
   if (!d || typeof d !== "object") return null; const o = {};
@@ -17,6 +18,7 @@ const resume = d => {
   return o;
 };
 function noter(op, ref, data) {
+  if (ref?.path) ABONNES.forEach(f => { try { f(ref.path); } catch (e) {} });
   if (!QUI || !ref?.path || IGNORE.test(ref.path)) return;
   FILE.push({ op, path: ref.path, champs: resume(data) });
   clearTimeout(MIN); MIN = setTimeout(vider, 1500);
@@ -59,14 +61,14 @@ let actif = 0, dernier = Date.now(), pages = [];
 const appareil = () => /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent) ? "Téléphone" : "Ordinateur";
 async function majSession() {
   if (!SESS) return; const now = Date.now();
-  if (document.visibilityState === "visible") actif += Math.min(now - dernier, 90000); dernier = now;
+  if (document.visibilityState === "visible") actif += Math.min(now - dernier, 180000); dernier = now;
   try { await _upd(doc(db, "sessions", SESS), { fin: new Date(now).toISOString(), duree_s: Math.round(actif / 1000), pages: pages.slice(-80) }); } catch (e) {}
 }
 export async function demarrerJournal(qui, app, pageFn) {
   QUI = qui; APP = app; PAGE = pageFn || PAGE;
   SESS = qui.uid + "-" + Date.now(); const debut = new Date().toISOString();
   try { await _set(doc(db, "sessions", SESS), { uid: qui.uid, nom: qui.nom, email: qui.email || "", app, debut, fin: debut, duree_s: 0, pages: [], appareil: appareil() }); } catch (e) { SESS = null; return; }
-  setInterval(majSession, 30000);
+  setInterval(majSession, 120000);   // toutes les 2 min : peu d'écritures
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") dernier = Date.now(); else majSession(); });
   addEventListener("pagehide", () => { majSession(); vider(); });
 }

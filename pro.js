@@ -1,6 +1,6 @@
 // GreenBridge PRO : caisse, ventes, credits, stock, produits et prix, depenses, apports, associes, rapports, reglages
 import { collection, doc, getDoc, getDocs, query, where, orderBy, limit, getCountFromServer } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
-import { setDoc, updateDoc, deleteDoc, runTransaction, writeBatch, demarrerJournal, pageVue } from "./journal.js?v=1";
+import { setDoc, updateDoc, deleteDoc, runTransaction, writeBatch, demarrerJournal, pageVue, surEcriture } from "./journal.js?v=2";
 import { signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import { db, auth, serie, esc, nf, aujourdhui, MOIS } from "./gb-commun.js";
 
@@ -291,8 +291,14 @@ function demanderDroit(mod) {
 }
 
 // ---------- donnees ----------
-const ventesDepuis = async (deb, fin) => (await getDocs(fin ? query(collection(db, "ventes"), where("date", ">=", deb), where("date", "<", fin)) : query(collection(db, "ventes"), where("date", ">=", deb)))).docs.map(d => ({ id: d.id, ...d.data() }));
-const toutes = async col => (await getDocs(collection(db, col))).docs.map(d => ({ id: d.id, ...d.data() }));
+// Mémoire des lectures (5 min) : changer de page ou de période ne relit pas toute la base.
+// Firebase gratuit = 50 000 lectures par jour ; toute écriture vide la mémoire de la collection concernée.
+const CACHE = new Map(), TTL = 5 * 60 * 1000;
+async function enCache(cle, col, f) { const c = CACHE.get(cle); if (c && Date.now() - c.t < TTL) return c.v.map(x => ({ ...x })); const v = await f(); CACHE.set(cle, { t: Date.now(), col, v }); return v.map(x => ({ ...x })); }
+function invalider(col) { for (const [k, c] of CACHE) if (c.col === col) CACHE.delete(k); }
+surEcriture(path => invalider(path.split("/")[0]));
+const ventesDepuis = (deb, fin) => enCache("v:" + deb + ":" + (fin || ""), "ventes", async () => (await getDocs(fin ? query(collection(db, "ventes"), where("date", ">=", deb), where("date", "<", fin)) : query(collection(db, "ventes"), where("date", ">=", deb)))).docs.map(d => ({ id: d.id, ...d.data() })));
+const toutes = col => enCache("t:" + col, col, async () => (await getDocs(collection(db, col))).docs.map(d => ({ id: d.id, ...d.data() })));
 const actives = vs => vs.filter(v => v.statut !== "annulee");
 // ventes saisies par un autre que l'administrateur : en attente tant qu'il ne les a pas validees (hors chiffre d'affaires)
 const aValider = v => v.validation === "a_valider" && v.statut !== "annulee";
@@ -945,7 +951,7 @@ async function detailMarges(mm) {
 
 // =====================================================================  A ENCAISSER (credits et commandes)
 async function vCredits() {
-  const vs = actives((await getDocs(query(collection(db, "ventes"), where("reste", ">", 0)))).docs.map(d => ({ id: d.id, ...d.data() }))).sort((a, b) => a.date.localeCompare(b.date));
+  const vs = actives(await enCache("credits", "ventes", async () => (await getDocs(query(collection(db, "ventes"), where("reste", ">", 0)))).docs.map(d => ({ id: d.id, ...d.data() })))).sort((a, b) => a.date.localeCompare(b.date));
   const tot = vs.reduce((s, v) => s + v.reste, 0), parV = {}; for (const v of vs) parV[v.vendeur || "—"] = (parV[v.vendeur || "—"] || 0) + v.reste;
   V.innerHTML = entete("À encaisser", "Ventes à crédit, acomptes et commandes pas encore soldées.") +
   `<div class="grille g4" style="margin-bottom:16px"><div class="card kpi"><div class="ic rouge">${I("credits")}</div><div><span>Total à encaisser</span><b>${F(tot)}</b><span>${vs.length} vente${vs.length > 1 ? "s" : ""}</span></div></div>
