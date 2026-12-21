@@ -1,6 +1,6 @@
 // GreenBridge - ATELIER : lots de cellules, tests, montage des packs, rapports mensuels, catalogue
-import { collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, query, where, orderBy, limit,
-  runTransaction, writeBatch, getCountFromServer } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import { collection, doc, getDoc, getDocs, query, where, orderBy, limit, getCountFromServer } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import { setDoc, updateDoc, deleteDoc, runTransaction, writeBatch, demarrerJournal, pageVue } from "./journal.js?v=1";
 import { signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import { db, auth, serie, grade, pct, esc, nf, aujourdhui, MOIS, PRODUITS_DEFAUT, FORMATS_DEFAUT } from "./gb-commun.js";
 
@@ -91,6 +91,7 @@ onAuthStateChanged(auth, async user => {
     await chargerCatalogue();
   } catch (e) { V.innerHTML = `<div class="card"><b>Connexion à la base impossible.</b><p class="muted">${esc(e.message)}</p></div>`; return; }
   $("avatar").textContent = MOI.nom.slice(0, 1).toUpperCase(); $("moiNom").textContent = MOI.nom; $("moiMail").textContent = user.email;
+  demarrerJournal({ uid: MOI.uid, nom: MOI.nom, email: user.email }, "atelier", () => (location.hash || "#/accueil").slice(2));
   afficher();
   verifierRapport();
 });
@@ -118,7 +119,7 @@ window.addEventListener("hashchange", afficher);
 async function afficher() {
   let [, page = "accueil", arg = ""] = (location.hash || "#/accueil").split("/").map(decodeURIComponent); page = page.split("?")[0];
   const actif = { lot: "lots", pack: "monter" }[page] || page;
-  menu(actif); arreterCamera();
+  menu(actif); arreterCamera(); pageVue(page + (arg ? "/" + arg : ""));
   V.innerHTML = '<p class="charge">Chargement…</p>';
   const f = { accueil: vAccueil, lots: vLots, lot: vLot, tester: vTester, monter: vMonter, pack: vPack, packs: vPacks, rapports: vRapports, reglages: vReglages }[page] || vAccueil;
   try { await f(arg); } catch (e) { console.error(e); V.innerHTML = `<div class="card"><b>Une erreur est survenue.</b><p class="muted">${esc(e.message || e)}</p></div>`; }

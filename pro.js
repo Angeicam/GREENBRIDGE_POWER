@@ -1,6 +1,6 @@
 // GreenBridge PRO : caisse, ventes, credits, stock, produits et prix, depenses, apports, associes, rapports, reglages
-import { collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, query, where, orderBy, limit,
-  runTransaction, writeBatch, getCountFromServer } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import { collection, doc, getDoc, getDocs, query, where, orderBy, limit, getCountFromServer } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import { setDoc, updateDoc, deleteDoc, runTransaction, writeBatch, demarrerJournal, pageVue } from "./journal.js?v=1";
 import { signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import { db, auth, serie, esc, nf, aujourdhui, MOIS } from "./gb-commun.js";
 
@@ -183,6 +183,7 @@ onAuthStateChanged(auth, async user => {
     if (!MOI.role) return accesEnAttente(pr.exists());
     await chargerBase();
   } catch (e) { console.error(e); V.innerHTML = `<div class="card"><b>Connexion à la base impossible.</b><p class="muted">${esc(e.message)}</p></div>`; return; }
+  demarrerJournal({ uid: MOI.uid, nom: MOI.nom, email: MOI.email }, "pro", () => (location.hash || "#/").slice(2).split("?")[0]);
   $("avatar").textContent = MOI.nom.slice(0, 1).toUpperCase(); $("moiNom").textContent = MOI.nom; $("moiRole").textContent = MOI.admin ? "Associé · administrateur" : (ROLES[MOI.role] || MOI.role);
   afficher();
   if (A()) verifierRapport();
@@ -241,23 +242,24 @@ const PAGES = [
   ["accueil", "Tableau de bord", "bord", ["associe"]], ["pilotage", "Pilotage et trésorerie", "cible", ["associe"]], ["caisse", "Caisse", "caisse", ["associe", "vendeur"]], ["ventes", "Ventes", "ventes", ["associe", "vendeur"]],
   ["credits", "À encaisser", "credits", ["associe", "vendeur"]], ["precommandes", "Précommandes", "achats", ["associe", "vendeur"]], ["stock", "Stock", "stock", ["associe", "vendeur", "technicien"]],
   ["produits", "Produits et marges", "produits", ["associe"]], ["achats", "Achats", "achats", ["associe"]], ["depenses", "Dépenses et apports", "depenses", ["associe"]], ["associes", "Associés", "associes", ["associe"]],
-  ["rapports", "Rapports", "rapports", ["associe"]], ["reglages", "Réglages", "reglages", ["associe"]]];
+  ["rapports", "Rapports", "rapports", ["associe"]], ["journal", "Journal d'activité", "inventaire", ["associe"], "admin"], ["reglages", "Réglages", "reglages", ["associe"]]];
+const pageVisible = p => p[3].includes(MOI.role) && (p[4] !== "admin" || MOI.admin);
 let rapportDu = null;
 function menu(actif) {
-  $("menu").innerHTML = PAGES.filter(p => p[3].includes(MOI.role)).map(([k, n, ic]) => `<a href="#/${k}" class="${k === actif ? "on" : ""}">${I(ic)}<span>${n}</span>${k === "rapports" && rapportDu ? '<b class="pastille">1</b>' : ""}${k === "ventes" && MOI.admin && VALID.length ? `<b class="pastille">${VALID.length}</b>` : ""}${k === "precommandes" && PRECO_N ? `<b class="pastille" style="background:var(--vert3)">${PRECO_N}</b>` : ""}${k === "reglages" && MOI.admin && DEMANDES.length ? `<b class="pastille">${DEMANDES.length}</b>` : ""}</a>`).join("")
+  $("menu").innerHTML = PAGES.filter(pageVisible).map(([k, n, ic]) => `<a href="#/${k}" class="${k === actif ? "on" : ""}">${I(ic)}<span>${n}</span>${k === "rapports" && rapportDu ? '<b class="pastille">1</b>' : ""}${k === "ventes" && MOI.admin && VALID.length ? `<b class="pastille">${VALID.length}</b>` : ""}${k === "precommandes" && PRECO_N ? `<b class="pastille" style="background:var(--vert3)">${PRECO_N}</b>` : ""}${k === "reglages" && MOI.admin && DEMANDES.length ? `<b class="pastille">${DEMANDES.length}</b>` : ""}</a>`).join("")
     + (["associe", "technicien"].includes(MOI.role) ? `<div class="sep"></div><a href="/atelier.html" class="ext">${I("atelier")}<span>Atelier</span></a>` : "");
 }
 window.addEventListener("hashchange", afficher);
 async function afficher() {
   if (!MOI.role) return;
   let [, page = "", arg = ""] = (location.hash || "#/").split("/").map(decodeURIComponent); page = page.split("?")[0];
-  const autorise = PAGES.filter(p => p[3].includes(MOI.role)).map(p => p[0]);
+  const autorise = PAGES.filter(pageVisible).map(p => p[0]);
   const parent = { vente: "ventes", produit: "produits", associe: "associes", precommande: "precommandes" };
   if (parent[page] && !autorise.includes(parent[page])) page = "";
   if (!parent[page] && !autorise.includes(page)) page = autorise[0];
-  menu(parent[page] || page); arreterCamera();
+  menu(parent[page] || page); arreterCamera(); pageVue(page + (arg ? "/" + arg : ""));
   V.innerHTML = '<p class="charge">Chargement…</p>';
-  try { await ({ accueil: vAccueil, pilotage: vPilotage, caisse: vCaisse, ventes: vVentes, vente: vVente, produit: vProduit, associe: vAssocie, achats: vAchats, credits: vCredits, precommandes: vPrecommandes, precommande: vPrecommande, stock: vStock, produits: vProduits, depenses: vDepenses, associes: vAssocies, rapports: vRapports, reglages: vReglages })[page](arg); }
+  try { await ({ accueil: vAccueil, pilotage: vPilotage, caisse: vCaisse, ventes: vVentes, vente: vVente, produit: vProduit, associe: vAssocie, achats: vAchats, credits: vCredits, journal: vJournal, precommandes: vPrecommandes, precommande: vPrecommande, stock: vStock, produits: vProduits, depenses: vDepenses, associes: vAssocies, rapports: vRapports, reglages: vReglages })[page](arg); }
   catch (e) { console.error(e); V.innerHTML = `<div class="card"><b>Une erreur est survenue.</b><p class="muted">${esc(e.message || e)}</p></div>`; }
   const mod = PAGE_MOD[page], lecture = mod && !peut(mod);
   document.body.classList.toggle("lecture", !!lecture); document.body.dataset.module = mod || "";
@@ -268,7 +270,7 @@ async function afficher() {
   window.scrollTo(0, 0);
 }
 // en lecture seule : on bloque l'enregistrement (formulaires et boutons d'action), on garde la navigation, les filtres et les exports
-const AUTORISE = "#bRap,#bPdfI,[data-lire],[data-o],[data-m],[data-pre],[data-pdf],[data-pdfs],[data-href],[data-fermer],[data-h],[data-c],#bX,#bPDF,#bTout,#bScan,#bFiche,.lien,.onglets button,.puces-filtre button,#bDemande,#bEnvoyerDemande";
+const AUTORISE = "#bRap,#bPdfI,[data-mm],[data-lire],[data-o],[data-m],[data-pre],[data-pdf],[data-pdfs],[data-href],[data-fermer],[data-h],[data-c],#bX,#bPDF,#bTout,#bScan,#bFiche,.lien,.onglets button,.puces-filtre button,#bDemande,#bEnvoyerDemande";
 function bloquer(e) {
   if (!document.body.classList.contains("lecture")) return;
   if (e.type === "submit") { if (e.target.id === "fDem") return; e.preventDefault(); e.stopImmediatePropagation(); toast("Lecture seule : demandez le droit d'écrire à l'administrateur.", 1); return; }
@@ -887,6 +889,60 @@ async function vPrecommande(id) {
     await updateDoc(doc(db, "precommandes", pc.id), { statut: "annulee", annulee_le: new Date().toISOString(), annulee_par: MOI.nom, motif: motif.trim() }); await compterAttentes(); toast("Précommande annulée."); afficher(); };
 }
 
+// =====================================================================  JOURNAL D'ACTIVITE (administrateur)
+const LIB_COL = { ventes: "Vente", precommandes: "Précommande", stocks: "Stock", mouvements: "Mouvement de stock", produits: "Produit", photos: "Photo", couts: "Coûts produit", nomenclatures: "Nomenclature",
+  composants: "Composant", achats: "Achat", envois: "Envoi", mouvements_comp: "Mouvement composant", depenses: "Dépense", apports: "Apport", config: "Réglages", profils: "Compte", demandes: "Demande de droit",
+  packs: "Pack", packs_public: "Pack (page client)", lots: "Lot de cellules", cellules: "Cellule", formats: "Format", couts_lots: "Prix d'un lot" };
+const LIB_OP = { ecrit: "créé / remplacé", modif: "modifié", suppr: "supprimé" };
+const duree = s => s < 60 ? s + " s" : s < 3600 ? Math.round(s / 60) + " min" : Math.floor(s / 3600) + " h " + String(Math.round(s % 3600 / 60)).padStart(2, "0");
+let fJ = { qui: "", jours: 7 };
+async function vJournal() {
+  if (!MOI.admin) { V.innerHTML = entete("Journal d'activité") + `<div class="card">${vide("cadenas", "Réservé à l'administrateur", "")}</div>`; return; }
+  const depuis = new Date(Date.now() - fJ.jours * 864e5).toISOString();
+  let ss = [], js = [];
+  try { [ss, js] = await Promise.all([getDocs(query(collection(db, "sessions"), where("debut", ">=", depuis))), getDocs(query(collection(db, "journal"), where("le", ">=", depuis)))]);
+    ss = ss.docs.map(d => d.data()); js = js.docs.map(d => d.data()); } catch (e) { V.innerHTML = entete("Journal d'activité") + `<div class="alerte ko">${I("alerte")}<div>Lecture impossible : publiez d'abord les nouvelles règles Firebase.<br><span class="muted">${esc(e.message)}</span></div></div>`; return; }
+  const noms = [...new Set([...ss, ...js].map(x => x.nom).filter(Boolean))].sort();
+  if (fJ.qui) { ss = ss.filter(x => x.nom === fJ.qui); js = js.filter(x => x.nom === fJ.qui); }
+  ss.sort((a, b) => b.debut.localeCompare(a.debut)); js.sort((a, b) => b.le.localeCompare(a.le));
+  const parPers = {}; ss.forEach(x => { const p = parPers[x.nom] = parPers[x.nom] || { n: 0, s: 0, der: "" }; p.n++; p.s += x.duree_s || 0; if ((x.fin || "") > p.der) p.der = x.fin; });
+  js.forEach(x => { const p = parPers[x.nom] = parPers[x.nom] || { n: 0, s: 0, der: "" }; p.m = (p.m || 0) + (x.actions || []).length; });
+  const quand = iso => new Date(iso).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" });
+  const ligneAction = a => { const [col, ...id] = a.path.split("/"), ch = a.champs ? Object.entries(a.champs).filter(([k]) => !["le", "modifie_le", "par", "uid", "vendeur_uid", "saisie_le"].includes(k)).slice(0, 6).map(([k, v]) => `${esc(k)} : <b>${esc(String(v))}</b>`).join(" · ") : "";
+    return `<div style="margin:2px 0"><span class="puce ${a.op === "suppr" ? "rouge" : a.op === "modif" ? "or" : ""}">${LIB_OP[a.op] || a.op}</span> ${esc(LIB_COL[col] || col)} <b>${esc(id.join("/"))}</b>${ch ? `<br><span class="muted" style="font-size:12px">${ch}</span>` : ""}</div>`; };
+  V.innerHTML = entete("Journal d'activité", "Qui s'est connecté, combien de temps, quelles pages, et ce qui a été modifié. Visible par vous seul.") +
+  `<div class="card" style="margin-bottom:16px"><div class="filtres"><label>Personne<select id="jq"><option value="">Tout le monde</option>${noms.map(n => `<option ${fJ.qui === n ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></label>
+    <label>Période<select id="jp">${[[1, "Aujourd'hui et hier"], [7, "7 derniers jours"], [30, "30 derniers jours"], [90, "3 derniers mois"]].map(([v, t]) => `<option value="${v}" ${fJ.jours === v ? "selected" : ""}>${t}</option>`).join("")}</select></label></div>
+    <div class="scroll"><table><thead><tr><th>Personne</th><th class="d">Connexions</th><th class="d">Temps actif</th><th class="d">Modifications</th><th>Dernière activité</th></tr></thead><tbody>
+    ${Object.entries(parPers).map(([n, p]) => `<tr><td><b>${esc(n)}</b></td><td class="d">${p.n}</td><td class="d">${duree(p.s)}</td><td class="d">${p.m || 0}</td><td>${p.der ? quand(p.der) : "—"}</td></tr>`).join("") || '<tr><td colspan="5" class="muted">Aucune activité sur la période.</td></tr>'}</tbody></table></div></div>
+  <div class="grille g2"><div class="card"><div class="h">Modifications <small>${js.length}</small></div>${js.length ? `<div style="max-height:640px;overflow-y:auto">${js.slice(0, 300).map(x => `<div style="padding:10px 0;border-bottom:1px solid #ECEAE3"><div><b>${esc(x.nom)}</b> <span class="muted">· ${quand(x.le)} · ${x.app === "atelier" ? "Atelier" : "Pro"}${x.page ? " › " + esc(x.page) : ""}</span></div>${(x.actions || []).slice(0, 12).map(ligneAction).join("")}${(x.actions || []).length > 12 ? `<div class="muted" style="font-size:12px">+ ${x.actions.length - 12} autres écritures</div>` : ""}</div>`).join("")}</div>` : '<p class="muted">Aucune modification.</p>'}</div>
+  <div class="card"><div class="h">Connexions <small>${ss.length}</small></div>${ss.length ? `<div style="max-height:640px;overflow-y:auto"><table><tbody>${ss.slice(0, 200).map(x => `<tr><td><b>${esc(x.nom)}</b><br><span class="muted" style="font-size:12px">${x.app === "atelier" ? "Atelier" : "Pro"} · ${esc(x.appareil || "")}</span></td><td>${quand(x.debut)}<br><span class="muted" style="font-size:12px">actif ${duree(x.duree_s || 0)}</span></td>
+      <td style="white-space:normal;font-size:12px;max-width:260px">${(x.pages || []).map(p => `<span class="muted">${esc(p.h)}</span> ${esc(p.p)}`).join(" · ")}</td></tr>`).join("")}</tbody></table></div>` : '<p class="muted">Aucune connexion.</p>'}</div></div>
+  <p class="muted" style="font-size:12px;margin-top:12px">Le temps actif ne compte que les moments où la page est affichée à l'écran. Les connexions d'avant cette mise à jour ne sont pas connues.</p>`;
+  $("jq").onchange = () => { fJ.qui = $("jq").value; afficher(); }; $("jp").onchange = () => { fJ.jours = +$("jp").value; afficher(); };
+}
+
+// ---------- detail de la marge d'un mois : par produit et par vente, avec les causes d'une marge negative
+async function detailMarges(mm) {
+  const fin = (() => { const d = new Date(+mm.slice(0, 4), +mm.slice(5, 7), 0); return mm + "-" + String(d.getDate()).padStart(2, "0"); })();
+  const vs = comptees(await ventesDepuis(mm + "-01", moisSuivant(mm) + "-01")).sort((a, b) => a.date.localeCompare(b.date));
+  const pr = {}; let ca = 0, co = 0;
+  for (const v of vs) for (const l of v.lignes) { const r = revient(l.code, v.date), x = pr[l.code] = pr[l.code] || { nom: l.nom, q: 0, ca: 0, cout: 0, sans: false }; x.q += l.qte; x.ca += l.qte * l.pu; x.cout += (r ?? 0) * l.qte; if (r === null) x.sans = true; ca += l.qte * l.pu; co += (r ?? 0) * l.qte; }
+  const L = Object.entries(pr).sort((a, b) => (a[1].ca - a[1].cout) - (b[1].ca - b[1].cout)), neg = L.filter(([, x]) => x.ca - x.cout < 0);
+  fenetre(`<h2>Marge de ${moisDe(mm)}</h2>
+    <div class="analyse" style="margin:10px 0 16px"><div><b>${F(ca)}</b><span>Chiffre d'affaires</span></div><div><b>${F(co)}</b><span>Coût des produits vendus</span></div><div><b class="${ca - co < 0 ? "neg" : "pos"}">${F(ca - co)}</b><span>Marge brute${ca ? " · " + Math.round((ca - co) / ca * 100) + " %" : ""}</span></div></div>
+    ${neg.length ? `<div class="alerte ko" style="margin:0 0 14px">${I("alerte")}<div><b>${neg.length} produit${neg.length > 1 ? "s" : ""} vendu${neg.length > 1 ? "s" : ""} sous le prix de revient</b> : ${neg.map(([c, x]) => esc(x.nom)).join(", ")}. Voir le détail du coût plus bas.</div></div>` : ""}
+    <div class="h">Par produit</div><div class="scroll"><table><thead><tr><th>Produit</th><th class="d">Vendus</th><th class="d">Prix moyen</th><th class="d">Revient u.</th><th class="d">CA</th><th class="d">Marge</th></tr></thead><tbody>
+    ${L.map(([c, x]) => { const m = x.ca - x.cout; return `<tr class="clic" data-href="#/produit/${esc(c)}"><td><b>${esc(x.nom)}</b>${x.sans ? ' <span class="puce or">coût inconnu</span>' : ""}</td><td class="d">${x.q}</td><td class="d">${F(x.ca / x.q)}</td><td class="d">${F(x.cout / x.q)}</td><td class="d">${F(x.ca)}</td><td class="d"><b class="${m < 0 ? "neg" : "pos"}">${F(m)}</b></td></tr>`; }).join("")}</tbody></table></div>
+    ${neg.map(([c, x]) => { const fc = ficheCout(c, fin); return `<div class="card" style="margin-top:14px;background:#FBF3EF"><div class="h">Pourquoi ${esc(x.nom)} perd de l'argent <small>vendu ${F(x.ca / x.q)} en moyenne · coûte ${F(x.cout / x.q)}</small></div>
+      <table><tbody>${fc.lignes.map(l => `<tr><td>${esc(l.lib)}</td><td class="d">${l.qte !== 1 ? nf(l.qte, 2) + " × " : ""}${F(l.pu)}</td><td class="d"><b>${F(l.total)}</b></td><td class="muted" style="font-size:12px">${l.src ? esc(libPrix(l.src)) : ""}</td></tr>`).join("")}</tbody></table>
+      <p class="muted" style="margin:8px 0 0;font-size:12px">À vérifier : un prix d'achat trop élevé ou en double (ex. le kit acheté <b>et</b> ses composants comptés ensemble), une quantité de composant, ou un prix de vente trop bas.</p></div>`; }).join("")}
+    <div class="h" style="margin-top:16px">Ventes du mois <small>${vs.length}</small></div><div class="scroll" style="max-height:320px;overflow-y:auto"><table><thead><tr><th>N°</th><th>Date</th><th>Produits</th><th class="d">Total</th><th class="d">Coût</th><th class="d">Marge</th></tr></thead><tbody>
+    ${vs.map(v => { const c = coutVente(v), m = v.total - c; return `<tr class="clic" data-href="#/vente/${esc(v.id)}"><td><b>${esc(v.num || v.id)}</b></td><td>${dateFr(v.date)}</td><td style="white-space:normal">${esc(v.lignes.map(l => (l.qte > 1 ? l.qte + " × " : "") + l.nom).join(", "))}</td><td class="d">${F(v.total)}</td><td class="d">${F(c)}</td><td class="d"><b class="${m < 0 ? "neg" : ""}">${F(m)}</b></td></tr>`; }).join("")}</tbody></table></div>
+    <div class="pied"><button class="vif" data-fermer>Fermer</button></div>`, false, true);
+  document.querySelectorAll("#dlgC [data-href]").forEach(r => r.addEventListener("click", () => { fermer(); location.hash = r.dataset.href; }));
+}
+
 // =====================================================================  A ENCAISSER (credits et commandes)
 async function vCredits() {
   const vs = actives((await getDocs(query(collection(db, "ventes"), where("reste", ">", 0)))).docs.map(d => ({ id: d.id, ...d.data() }))).sort((a, b) => a.date.localeCompare(b.date));
@@ -1183,7 +1239,11 @@ async function vProduits() {
   const vs = comptees(await ventesDepuis(d12 + "-01")), par = mois.map(mm => { const L = vs.filter(v => cleMois(v.date) === mm), ca = L.reduce((s, v) => s + v.total, 0), co = L.reduce((s, v) => s + coutVente(v), 0); return { ca, marge: ca - co, pct: ca ? Math.round((ca - co) / ca * 100) : 0 }; });
   if ($("gMarges")) $("gMarges").innerHTML = gBarres(mois.map((mm, i) => ({ l: moisCourt(mm), v: par[i].ca, v2: Math.max(0, par[i].marge) })), { h: 190 }) +
     `<div class="legende" style="margin-top:6px"><span><i style="background:var(--vert3)"></i>Chiffre d'affaires</span><span><i style="background:var(--energie)"></i>Marge brute</span></div>
-    <div class="scroll" style="margin-top:10px"><table><thead><tr><th></th>${mois.map(mm => `<th class="d">${moisCourt(mm)}</th>`).join("")}</tr></thead><tbody><tr><td><b>Taux de marge</b></td>${par.map(x => `<td class="d ${x.ca && x.pct < 0 ? "neg" : ""}">${x.ca ? x.pct + " %" : "—"}</td>`).join("")}</tr></tbody></table></div>`;
+    <div class="scroll" style="margin-top:10px"><table><thead><tr><th></th>${mois.map(mm => `<th class="d">${moisCourt(mm)}</th>`).join("")}</tr></thead><tbody><tr><td><b>Taux de marge</b></td>${par.map(x => `<td class="d ${x.ca && x.pct < 0 ? "neg" : ""}">${x.ca ? x.pct + " %" : "—"}</td>`).join("")}</tr>
+    <tr><td><b>Marge</b></td>${par.map(x => `<td class="d ${x.marge < 0 ? "neg" : ""}" style="font-size:12px">${x.ca ? nf(Math.round(x.marge / 1000)) + " k" : "—"}</td>`).join("")}</tr>
+    <tr><td></td>${mois.map((mm, i) => `<td class="d">${par[i].ca ? `<button class="${par[i].marge < 0 ? "danger" : "ghost"} petit" data-mm="${mm}">Détail</button>` : ""}</td>`).join("")}</tr></tbody></table></div>
+    <p class="muted" style="margin:8px 0 0;font-size:12px">Cliquez sur « Détail » sous un mois pour voir chaque produit et chaque vente, et la cause d'une marge négative.</p>`;
+  $("gMarges")?.querySelectorAll("[data-mm]").forEach(b => b.onclick = () => detailMarges(b.dataset.mm));
 }
 async function vProduit(code) {
   const p = P[code]; if (!p) { V.innerHTML = entete("Produit introuvable") + `<a class="btn ghost" href="#/produits">${I("retour")} Produits</a>`; return; }
