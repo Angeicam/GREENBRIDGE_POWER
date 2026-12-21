@@ -127,7 +127,7 @@ const selectArticle = (sel, nameAttr = "art") => `<select name="${nameAttr}"><op
   ${CATS_COMP.map(c => { const l = Object.values(COMP).filter(x => (x.categorie || "Autre") === c).sort((a, b) => a.nom.localeCompare(b.nom)); return l.length ? `<optgroup label="Composants · ${esc(c)}">${l.map(x => `<option value="composant|${esc(x.code)}" ${sel === "composant|" + x.code ? "selected" : ""}>${esc(x.nom)}</option>`).join("")}</optgroup>` : ""; }).join("")}</select>`;
 
 const I = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${({
-  bord: '<path d="M4 20V11M10 20V5M16 20v-7M21 20H3"/>', caisse: '<rect x="3" y="9" width="18" height="11" rx="2"/><path d="M7 9V5h10v4M7 14h2M11 14h2M15 14h2"/>',
+  bord: '<path d="M4 20V11M10 20V5M16 20v-7M21 20H3"/>', menu: '<circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/>', caisse: '<rect x="3" y="9" width="18" height="11" rx="2"/><path d="M7 9V5h10v4M7 14h2M11 14h2M15 14h2"/>',
   ventes: '<path d="M6 2l1.5 3h9L18 2M5 5h14l-1 15H6L5 5z"/><path d="M9 10a3 3 0 006 0"/>', credits: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   stock: '<path d="M3 7l9-4 9 4-9 4-9-4z"/><path d="M3 7v10l9 4 9-4V7"/><path d="M12 11v10"/>', produits: '<path d="M20 12l-8 8-9-9V3h8l9 9z"/><circle cx="7.5" cy="7.5" r="1.5"/>',
   depenses: '<rect x="2" y="6" width="20" height="13" rx="2"/><path d="M2 10h20M6 15h4"/>', associes: '<circle cx="9" cy="8" r="3.5"/><path d="M2 20c0-3.5 3-6 7-6s7 2.5 7 6"/><circle cx="17.5" cy="9" r="2.5"/><path d="M17 14c3 0 5 2 5 5"/>',
@@ -245,11 +245,40 @@ const PAGES = [
   ["rapports", "Rapports", "rapports", ["associe"]], ["journal", "Journal d'activité", "inventaire", ["associe"], "admin"], ["reglages", "Réglages", "reglages", ["associe"]]];
 const pageVisible = p => p[3].includes(MOI.role) && (p[4] !== "admin" || MOI.admin);
 let rapportDu = null;
+// ---------- téléphone : barre d'onglets en bas + feuille « Plus »
+const TAB_PREF = ["accueil", "caisse", "ventes", "stock", "atelier"];
+function barreMobile(actif) {
+  const vis = PAGES.filter(pageVisible), clefs = vis.map(p => p[0]);
+  const tabs = TAB_PREF.filter(k => clefs.includes(k)).concat(clefs.filter(k => !TAB_PREF.includes(k))).slice(0, 4);
+  const lib = k => ({ accueil: "Accueil", caisse: "Caisse", ventes: "Ventes", stock: "Stock" })[k] || vis.find(p => p[0] === k)[1];
+  const badge = k => k === "ventes" && MOI.admin && VALID.length ? `<b class="pastille">${VALID.length}</b>` : "";
+  const autres = vis.filter(p => !tabs.includes(p[0])), surPlus = actif && !tabs.includes(actif);
+  const nb = (MOI.admin ? DEMANDES.length : 0) + PRECO_N + (rapportDu ? 1 : 0);
+  $("tabbar").innerHTML = tabs.map(k => `<a href="#/${k}" class="${k === actif ? "on" : ""}">${I(vis.find(p => p[0] === k)[2])}<span>${lib(k)}</span>${badge(k)}</a>`).join("") +
+    `<button type="button" id="tabPlus" class="${surPlus ? "on" : ""}">${I("menu")}<span>Plus</span>${nb ? `<b class="pastille">${nb}</b>` : ""}</button>`;
+  $("feuille").innerHTML = `<div class="feuille-fond" data-fermer-f></div><div class="feuille-corps" role="dialog" aria-label="Toutes les rubriques"><div class="feuille-poignee"></div>
+    <div class="feuille-moi"><div class="avatar">${esc(MOI.nom.slice(0, 1).toUpperCase())}</div><div><b>${esc(MOI.nom)}</b><span>${esc($("moiRole")?.textContent || "")}</span></div><button type="button" class="ghost petit" id="fSortir">Sortir</button></div>
+    <div class="feuille-grille">${autres.map(([k, n, ic]) => `<a href="#/${k}" class="${k === actif ? "on" : ""}">${I(ic)}<span>${n}</span>${k === "precommandes" && PRECO_N ? `<b class="pastille">${PRECO_N}</b>` : ""}${k === "reglages" && MOI.admin && DEMANDES.length ? `<b class="pastille">${DEMANDES.length}</b>` : ""}${k === "rapports" && rapportDu ? '<b class="pastille">1</b>' : ""}</a>`).join("")}
+      ${["associe", "technicien"].includes(MOI.role) ? `<a href="/atelier.html">${I("atelier")}<span>Atelier</span></a>` : ""}
+      <button type="button" id="fConv">${I("achats")}<span>Convertir € ⇄ F</span></button></div></div>`;
+  const ouvrir = o => { document.body.classList.toggle("feuille-ouverte", o); };
+  $("tabPlus").onclick = () => ouvrir(!document.body.classList.contains("feuille-ouverte"));
+  $("feuille").querySelectorAll("a,[data-fermer-f]").forEach(x => x.addEventListener("click", () => ouvrir(false)));
+  $("fConv").onclick = () => { ouvrir(false); convertisseur(); };
+  $("fSortir").onclick = () => signOut(auth);
+}
 function menu(actif) {
+  if ($("tabbar")) barreMobile(actif);
   $("menu").innerHTML = PAGES.filter(pageVisible).map(([k, n, ic]) => `<a href="#/${k}" class="${k === actif ? "on" : ""}">${I(ic)}<span>${n}</span>${k === "rapports" && rapportDu ? '<b class="pastille">1</b>' : ""}${k === "ventes" && MOI.admin && VALID.length ? `<b class="pastille">${VALID.length}</b>` : ""}${k === "precommandes" && PRECO_N ? `<b class="pastille" style="background:var(--vert3)">${PRECO_N}</b>` : ""}${k === "reglages" && MOI.admin && DEMANDES.length ? `<b class="pastille">${DEMANDES.length}</b>` : ""}</a>`).join("")
     + (["associe", "technicien"].includes(MOI.role) ? `<div class="sep"></div><a href="/atelier.html" class="ext">${I("atelier")}<span>Atelier</span></a>` : "");
 }
 window.addEventListener("hashchange", afficher);
+// téléphone : chaque cellule de tableau reçoit le nom de sa colonne (affiché en carte, voir pro.css)
+function etiqueterTableaux(racine) {
+  racine.querySelectorAll("table").forEach(t => { const th = [...t.querySelectorAll("thead th")].map(x => x.textContent.trim()); if (!th.length) return; t.classList.add("cartes");
+    t.querySelectorAll("tbody tr").forEach(tr => [...tr.children].forEach((td, i) => { if (!td.hasAttribute("data-l")) td.setAttribute("data-l", th[i] || ""); })); });
+}
+new MutationObserver(() => { clearTimeout(window.__et); window.__et = setTimeout(() => { etiqueterTableaux(document); }, 60); }).observe(document.body, { childList: true, subtree: true });
 async function afficher() {
   if (!MOI.role) return;
   let [, page = "", arg = ""] = (location.hash || "#/").split("/").map(decodeURIComponent); page = page.split("?")[0];
@@ -362,10 +391,10 @@ const libPeriode = ms => ms.length === 1 ? moisDe(ms[0]) : ms.length > 1 && ms.e
 function selecteurPeriode(idChips = "per") {
   const sel = periode(), L = listeMois(18), cur = cleMois(aujourdhui()), an = cur.slice(0, 4);
   const presets = [["Ce mois", [cur]], ["Mois dernier", [moisPrecedent(cur)]], ["3 mois", L.slice(0, 3)], ["6 mois", L.slice(0, 6)], ["12 mois", L.slice(0, 12)], ["Année " + an, L.filter(m => m.startsWith(an))], ["Année " + (an - 1), L.filter(m => m.startsWith(String(an - 1)))]];
-  return `<div class="card" style="margin-bottom:16px;padding:14px 16px"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px"><b>Période : <span style="color:var(--vert3)">${libPeriode(sel)}</span></b>
-    <div style="display:flex;gap:6px;flex-wrap:wrap">${presets.filter(p => p[1].length).map(([t, ms]) => `<button class="ghost petit" data-pre="${ms.join(",")}">${t}</button>`).join("")}</div></div>
-    <div class="puces-filtre" id="${idChips}" style="margin:0">${[...L].reverse().map(m => `<button data-m="${m}" class="${sel.includes(m) ? "on" : ""}" style="min-height:34px;font-size:13px">${moisCourt(m)}</button>`).join("")}</div>
-    <p class="muted" style="margin:8px 0 0;font-size:12px">Cliquez sur plusieurs mois pour les additionner (ex. 2 ou 3 mois), ou choisissez un raccourci.</p></div>`;
+  return `<div class="card selper" style="margin-bottom:16px;padding:14px 16px"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px"><b>Période : <span style="color:var(--vert3)">${libPeriode(sel)}</span></b>
+    <div class="presets" style="display:flex;gap:6px;flex-wrap:wrap">${presets.filter(p => p[1].length).map(([t, ms]) => `<button class="ghost petit" data-pre="${ms.join(",")}">${t}</button>`).join("")}</div></div>
+    <div class="puces-filtre mois-strip" id="${idChips}" style="margin:0">${[...L].reverse().map(m => `<button data-m="${m}" class="${sel.includes(m) ? "on" : ""}" style="min-height:34px;font-size:13px">${moisCourt(m)}</button>`).join("")}</div>
+    <p class="muted aide-per" style="margin:8px 0 0;font-size:12px">Cliquez sur plusieurs mois pour les additionner (ex. 2 ou 3 mois), ou choisissez un raccourci.</p></div>`;
 }
 function brancherPeriode(idChips = "per") {
   V.querySelectorAll("[data-pre]").forEach(b => b.onclick = () => { MEM.periode = b.dataset.pre.split(","); garder(); afficher(); });
@@ -565,6 +594,7 @@ async function vCaisse() {
       ${MOI.admin ? "" : '<p class="muted" style="margin:8px 0 0;font-size:12px;text-align:center">Vos ventes sont validées ensuite par l\'administrateur.</p>'}
     </div></div></div><button id="flot" hidden><span id="flotN"></span><span id="flotT"></span></button>`;
   $("flot").onclick = () => $("zoneTotal").scrollIntoView({ behavior: "smooth", block: "start" });
+  try { const io = new IntersectionObserver(([e]) => document.body.classList.toggle("total-vu", e.isIntersecting), { threshold: 0.15 }); io.observe($("zoneTotal")); } catch (e) {}
   const dessinerTuiles = () => { const q = $("rch").value.trim().toLowerCase();
     $("tuiles").innerHTML = prods.filter(p => (!filtreCat || (p.categorie || "Autres") === filtreCat) && (!q || p.nom.toLowerCase().includes(q))).map(p => { const s = stockDe(p.code, MEM.emp);
       return `<button class="tuile" data-p="${esc(p.code)}"><div class="ph" style="background-image:${ph[p.code] ? `url('${esc(ph[p.code])}')` : "none"}">${ph[p.code] ? "" : I("photo")}</div><span class="stk ${s <= 0 ? "bas" : ""}">${s} en stock</span><b>${esc(p.nom)}</b><span class="px">${F(p.prix_vente)}</span></button>`; }).join(""); };
