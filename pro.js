@@ -523,7 +523,16 @@ async function vPilotage() {
 }
 
 // =====================================================================  CAISSE
-let PANIER = [], MODE = null, filtreCat = "", DATE_V = "";
+let PANIER = [], MODE = null, filtreCat = "", DATE_V = "", REM = { v: 0, t: "pct" };
+// remises de vente : % par ligne (sur le prix de base) puis remise sur tout le ticket (% ou F), répartie à la valeur
+const netLigne = l => Math.round((l.pb ?? l.pu) * (1 - (+l.rp || 0) / 100));
+function totauxPanier() {
+  PANIER.forEach(l => { if (l.pb === undefined) l.pb = l.pu; l.pu1 = netLigne(l); });
+  const brut = PANIER.reduce((s, l) => s + l.qte * l.pb, 0), s1 = PANIER.reduce((s, l) => s + l.qte * l.pu1, 0);
+  const G = Math.min(s1, Math.round(REM.t === "pct" ? s1 * Math.min(+REM.v || 0, 100) / 100 : +REM.v || 0)), tot = s1 - G;
+  PANIER.forEach(l => l.pu = s1 ? l.pu1 * (tot / s1) : l.pu1);
+  return { brut, s1, G, tot, remise: brut - tot };
+}
 async function vCaisse() {
   const ph = await photos(); const emps = CFG.emplacements; if (!emps.includes(MEM.emp)) MEM.emp = CFG.emplacement_defaut || emps[0];
   MODE = MODE || CFG.modes[0];
@@ -540,7 +549,8 @@ async function vCaisse() {
   <div class="card panier">${PRECO ? `<div class="alerte info" style="margin:0 0 12px">${I("achats")}<div><b>Livraison de la précommande ${esc(PRECO.num)}</b><br>${esc(PRECO.client?.nom || "")} · acompte déjà versé <b>${F(PRECO.acompte)}</b>. Scannez les QR des produits livrés, puis encaissez le reste.<br><button class="lien" id="bQuitPre">Abandonner la livraison</button></div></div>` : ""}<div class="tete"><b style="font-size:17px">${PRECO ? "Livraison" : "Vente en cours"}</b><button class="lien" id="bVider">Vider</button></div>
     <div class="lignes" id="lignes"></div>
     <div class="total" id="zoneTotal">
-      <div class="t"><span>Total</span><b id="tot">0 F</b></div>
+      <div class="champs" style="grid-template-columns:1fr .8fr;gap:10px;margin-bottom:10px"><label>Remise sur le ticket<input id="remG" inputmode="decimal" placeholder="0" value="${REM.v || ""}"></label><label>Type<select id="remT"><option value="pct">en %</option><option value="mt" ${REM.t === "mt" ? "selected" : ""}>en F CFA</option></select></label></div>
+      <div class="t"><span>Total</span><b id="tot">0 F</b></div><div id="remInfo" style="font-size:13px;color:#BFE7CF;margin:-4px 0 8px;text-align:right"></div>
       <div class="modes" id="modes">${CFG.modes.map(m => `<button data-m="${esc(m)}" class="${m === MODE ? "on" : ""}">${esc(m)}</button>`).join("")}</div>
       <div class="champs" style="grid-template-columns:1fr 1fr;gap:10px">
         <label>Montant reçu<input id="recu" inputmode="numeric" placeholder="= total"></label>
@@ -568,11 +578,14 @@ async function vCaisse() {
   $("recu").oninput = dessinerPanier;
   const marquerDate = () => { const x = $("dv"), ant = x.value && x.value !== aujourdhui(); x.style.borderColor = ant ? "var(--or)" : ""; x.style.background = ant ? "#FFF6E0" : ""; x.style.color = ant ? "#5A3D00" : ""; x.title = ant ? "Vente antidatée" : ""; };
   $("dv").onchange = () => { if ($("dv").value > aujourdhui()) $("dv").value = aujourdhui(); DATE_V = $("dv").value === aujourdhui() ? "" : $("dv").value; marquerDate(); }; marquerDate();
-  $("bVider").onclick = () => { PANIER = []; dessinerPanier(); };
+  $("bVider").onclick = () => { PANIER = []; REM = { v: 0, t: "pct" }; $("remG").value = ""; dessinerPanier(); };
   $("ser").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); ajouterSerie($("ser").value); } });
   $("bScan").onclick = () => scanner(s => ajouterSerie(s));
   $("lignes").addEventListener("click", e => { const b = e.target.closest("[data-q]"); if (!b) return; const l = PANIER[+b.dataset.i]; l.qte += +b.dataset.q; if (l.qte <= 0 || l.serie) PANIER.splice(+b.dataset.i, 1); dessinerPanier(); });
-  $("lignes").addEventListener("change", e => { const x = e.target.closest("[data-pu]"); if (x) { PANIER[+x.dataset.pu].pu = num(x.value) ?? 0; dessinerPanier(); } });
+  $("lignes").addEventListener("change", e => { const x = e.target.closest("[data-pu]"), y = e.target.closest("[data-rp]");
+    if (x) { PANIER[+x.dataset.pu].pb = num(x.value) ?? 0; dessinerPanier(); }
+    if (y) { PANIER[+y.dataset.rp].rp = Math.min(100, Math.max(0, num(y.value) || 0)); dessinerPanier(); } });
+  const majRem = () => { REM = { v: num($("remG").value) || 0, t: $("remT").value }; dessinerPanier(); }; $("remG").oninput = majRem; $("remT").onchange = majRem;
   $("bEnc").onclick = encaisser;
   if ($("bPre")) $("bPre").onclick = precommander;
   if ($("bQuitPre")) $("bQuitPre").onclick = () => { PRECO = null; PANIER = []; afficher(); };
@@ -592,17 +605,20 @@ async function ajouterSerie(txt) {
   const mod = pk.data().modele || s.modele, prod = Object.values(P).find(p => p.lien_atelier === mod && p.en_vente !== false) || P[mod];
   if (!prod) return toast("Aucun produit lié au modèle " + mod + ".", 1);
   const sansNo = PANIER.find(l => l.code === prod.code && !l.serie && l.qte > 0);
-  if (sansNo) { sansNo.qte--; if (!sansNo.qte) PANIER.splice(PANIER.indexOf(sansNo), 1); PANIER.push({ code: prod.code, nom: prod.nom, qte: 1, pu: sansNo.pu, serie: s.serie, garantie_mois: +prod.garantie_mois || 0 }); dessinerPanier(); }
+  if (sansNo) { sansNo.qte--; if (!sansNo.qte) PANIER.splice(PANIER.indexOf(sansNo), 1); PANIER.push({ code: prod.code, nom: prod.nom, qte: 1, pu: sansNo.pu, pb: sansNo.pb, rp: sansNo.rp, serie: s.serie, garantie_mois: +prod.garantie_mois || 0 }); dessinerPanier(); }
   else ajouter(prod.code, s.serie);
   if ($("ser")) $("ser").value = ""; toast(s.serie + " ajouté.");
 }
 function dessinerPanier() {
-  const tot = PANIER.reduce((s, l) => s + l.qte * l.pu, 0);
+  const T = totauxPanier(), tot = T.tot;
   $("lignes").innerHTML = PANIER.length ? PANIER.map((l, i) => `<div class="ligne"><div><div class="n">${esc(l.nom)}</div>${l.serie ? `<div class="s">${esc(l.serie)}</div>` : ""}</div><b>${F(l.qte * l.pu)}</b>
     <div class="qte"><button data-q="-1" data-i="${i}" aria-label="Moins">−</button><b>${l.qte}</b>${l.serie ? "" : `<button data-q="1" data-i="${i}" aria-label="Plus">+</button>`}</div>
-    <label class="qte" style="font-weight:500;color:var(--soft)">prix <input data-pu="${i}" inputmode="numeric" value="${l.pu}"></label></div>`).join("")
+    <label class="qte" style="font-weight:500;color:var(--soft)">prix <input data-pu="${i}" inputmode="numeric" value="${l.pb ?? l.pu}"></label>
+    <label class="qte" style="font-weight:500;color:var(--soft)">remise % <input data-rp="${i}" inputmode="decimal" value="${l.rp || ""}" placeholder="0" style="width:64px"></label>
+    ${l.rp ? `<span class="muted" style="font-size:12px;grid-column:1/-1">${F(l.pb)} − ${nf(l.rp)} % = <b>${F(netLigne(l))}</b> l'unité</span>` : ""}</div>`).join("")
     : `<div class="vide" style="padding:24px 0">${I("caisse")}<b>Panier vide</b>Touchez un produit ou scannez un QR.</div>`;
   $("tot").textContent = F(tot) + (PRECO ? ` · reste ${F(Math.max(0, tot - PRECO.acompte))}` : "");
+  if ($("remInfo")) $("remInfo").innerHTML = T.remise > 0 ? `Prix normal ${F(T.brut)} · <b>remise ${F(T.remise)}</b>` : "";
   const nArt = PANIER.reduce((s, l) => s + l.qte, 0); $("flot").hidden = !nArt; $("flotN").textContent = `Panier · ${nArt} article${nArt > 1 ? "s" : ""}`; $("flotT").textContent = F(tot) + " ›";
   const r = num($("recu").value), e = $("rendu"), du = Math.max(0, tot - (PRECO?.acompte || 0));
   if (!PANIER.length || r === null) { e.className = "rendu"; e.innerHTML = ""; }
@@ -611,13 +627,13 @@ function dessinerPanier() {
 }
 async function encaisser() {
   if (!PANIER.length) return toast("Le panier est vide.", 1);
-  const tot = PANIER.reduce((s, l) => s + l.qte * l.pu, 0), dejaPre = PRECO?.acompte || 0, du = Math.max(0, tot - dejaPre), r = num($("recu").value), nouveau = r === null ? du : Math.min(r, du), paye = dejaPre + nouveau, reste = tot - paye, pre = PRECO;
+  const T = totauxPanier(), tot = T.tot, dejaPre = PRECO?.acompte || 0, du = Math.max(0, tot - dejaPre), r = num($("recu").value), nouveau = r === null ? du : Math.min(r, du), paye = dejaPre + nouveau, reste = tot - paye, pre = PRECO;
   const cli = { nom: $("cli").value.trim(), tel: $("tel").value.trim() };
   if (reste > 0 && !cli.nom) return toast("Vente à crédit : indiquez le nom du client.", 1);
   $("bEnc").disabled = true;
   const now = new Date(), auj = aujourdhui(), date = ($("dv")?.value && $("dv").value <= auj) ? $("dv").value : auj, aamm = auj.slice(2, 4) + auj.slice(5, 7), emp = MEM.emp;   // numero = mois de saisie (jamais de doublon)
   if (date !== auj && !confirm(`Enregistrer cette vente à la date du ${dateFr(date)} ?`)) return;
-  const lignes = PANIER.map(l => ({ code: l.code, nom: l.nom, qte: l.qte, pu: l.pu, serie: l.serie, garantie_mois: l.garantie_mois }));
+  const lignes = PANIER.map(l => ({ code: l.code, nom: l.nom, qte: l.qte, pu: Math.round(l.pu * 100) / 100, serie: l.serie, garantie_mois: l.garantie_mois, ...(l.pb - l.pu > 0.004 ? { pu_brut: l.pb, remise_pct: +l.rp || null } : {}) }));
   try {
     const v = await runTransaction(db, async tx => {
       const cr = doc(db, "compteurs", "ventes"), cs = await tx.get(cr);
@@ -628,7 +644,7 @@ async function encaisser() {
       if (pre) { const ps = await tx.get(doc(db, "precommandes", pre.id)); if (!ps.exists() || ps.data().statut !== "attente") throw new Error("la précommande " + pre.num + " n'est plus en attente."); }
       const v = { num: id, date, le: now.toISOString(), vendeur: MOI.nom, vendeur_uid: MOI.uid, emplacement: emp, pays: $("pays").value, client: cli, lignes, total: tot,
         paiements: [...(pre ? (pre.acomptes || []).map(a => ({ ...a, acompte: true })) : []), ...(nouveau > 0 ? [{ le: now.toISOString(), mode: MODE, montant: nouveau, recu: r ?? nouveau, par: MOI.nom }] : [])], paye, reste, statut: reste > 0 ? "credit" : "payee", source: pre ? "precommande" : "caisse",
-        ...(pre ? { precommande: pre.id } : {}), ...(date !== auj ? { antidatee: true, saisie_le: now.toISOString() } : {}), remise: lignes.reduce((s, l) => s + Math.max(0, ((+P[l.code]?.prix_vente || 0) - l.pu) * l.qte), 0),
+        ...(pre ? { precommande: pre.id } : {}), ...(T.remise > 0 ? { remise_accordee: T.remise, remise_ticket: T.G ? { v: REM.v, t: REM.t, montant: T.G } : null } : {}), ...(date !== auj ? { antidatee: true, saisie_le: now.toISOString() } : {}), remise: lignes.reduce((s, l) => s + Math.max(0, ((+P[l.code]?.prix_vente || 0) - l.pu) * l.qte), 0),
         validation: MOI.admin ? "validee" : "a_valider", ...(MOI.admin ? { validee_par: MOI.nom, validee_le: now.toISOString() } : {}) };
       if (pre) tx.update(doc(db, "precommandes", pre.id), { statut: "livree", vente: id, livree_le: now.toISOString(), livree_par: MOI.nom });
       tx.set(cr, { aamm, n }); tx.set(doc(db, "ventes", id), v);
@@ -637,7 +653,7 @@ async function encaisser() {
       for (const s of series) tx.update(doc(db, "packs", s), { statut: "vendu", vendu_le: date, vente: id, modifie_le: now.toISOString() });
       return v;
     });
-    PANIER = []; $("recu").value = ""; $("cli").value = ""; $("tel").value = ""; dessinerPanier();
+    PANIER = []; REM = { v: 0, t: "pct" }; $("recu").value = ""; $("cli").value = ""; $("tel").value = ""; if ($("remG")) $("remG").value = ""; dessinerPanier();
     if (pre) { PRECO = null; compterAttentes().then(() => menu("caisse")); afficher(); }
     if (!MOI.admin) compterAttentes();
     toast("Vente " + v.num + " enregistrée" + (MOI.admin ? "." : " : en attente de validation.")); recu(v);
@@ -680,8 +696,8 @@ function htmlTicket(v) {
   const tv = assujettiTVA() ? tvaDe(v.total) : null;
   return `<div class="ticket">${enteteLegal(true)}<hr>
   <div>Reçu <b>${esc(v.num)}</b></div><div>${v.le && v.le.slice(0, 10) === v.date ? new Date(v.le).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" }) : new Date(v.date + "T12:00").toLocaleDateString("fr-FR")} · ${esc(v.vendeur)}</div>${v.client?.nom ? `<div>Client : ${esc(v.client.nom)}</div>` : ""}<hr>
-  <table style="width:100%">${v.lignes.map(l => `<tr><td colspan="2">${esc(l.nom)}${l.serie ? `<br>N° ${esc(l.serie)}` : ""}</td></tr><tr><td>${l.qte} × ${nf(l.pu)}</td><td class="r">${nf(l.qte * l.pu)}</td></tr>`).join("")}</table><hr>
-  <table style="width:100%">${tv ? `<tr><td>Total HT</td><td class="r">${nf(tv.ht)}</td></tr><tr><td>TVA ${tv.taux} %</td><td class="r">${nf(tv.tva)}</td></tr>` : ""}<tr><td class="gt">TOTAL${tv ? " TTC" : ""}</td><td class="r gt">${nf(v.total)} F</td></tr>
+  <table style="width:100%">${v.lignes.map(l => { const pb = l.pu_brut ?? l.pu; return `<tr><td colspan="2">${esc(l.nom)}${l.serie ? `<br>N° ${esc(l.serie)}` : ""}</td></tr><tr><td>${l.qte} × ${nf(pb)}${l.remise_pct ? ` <i>(remise ${nf(l.remise_pct)} %)</i>` : ""}</td><td class="r">${nf(l.qte * pb)}</td></tr>`; }).join("")}</table><hr>
+  <table style="width:100%">${v.remise_accordee > 0 ? `<tr><td>Sous-total</td><td class="r">${nf(v.total + v.remise_accordee)}</td></tr><tr><td>Remise${v.remise_ticket && v.lignes.some(l => l.remise_pct) ? " (ticket + articles)" : v.remise_ticket ? (v.remise_ticket.t === "pct" ? " " + nf(v.remise_ticket.v) + " % sur le ticket" : " sur le ticket") : " sur articles"}</td><td class="r">− ${nf(v.remise_accordee)}</td></tr>` : ""}${tv ? `<tr><td>Total HT</td><td class="r">${nf(tv.ht)}</td></tr><tr><td>TVA ${tv.taux} %</td><td class="r">${nf(tv.tva)}</td></tr>` : ""}<tr><td class="gt">TOTAL${tv ? " TTC" : ""}</td><td class="r gt">${nf(v.total)} F</td></tr>
   ${(v.paiements || []).map(p => `<tr><td>${p.acompte ? "Acompte · " : ""}${esc(p.mode)}</td><td class="r">${nf(p.recu ?? p.montant)}</td></tr>`).join("")}
   ${rendu ? `<tr><td>Rendu</td><td class="r">${nf(rendu)}</td></tr>` : ""}${v.reste > 0 ? `<tr><td><b>RESTE À PAYER</b></td><td class="r"><b>${nf(v.reste)} F</b></td></tr>` : ""}</table>
   ${v.lignes.some(l => l.garantie_mois) ? `<hr>${v.lignes.filter(l => l.garantie_mois).map(l => `<div>Garantie ${esc(l.nom)}${l.serie ? " " + esc(l.serie) : ""} : jusqu'au ${finGarantie(v, l)}</div>`).join("")}` : ""}
@@ -693,8 +709,8 @@ function htmlFacture(v) {
   <div style="text-align:right"><div style="font:900 20px Archivo,Arial;color:#0F3B2A">FACTURE</div><div>N° <b>${esc(v.num)}</b></div><div>Date : ${dateFr(v.date)}</div><div>Vendeur : ${esc(v.vendeur)}</div></div></div>
   <div style="margin-bottom:14px"><b>Client :</b> ${esc(v.client?.nom || "Client comptoir")}${v.client?.tel ? " · " + esc(v.client.tel) : ""}</div>
   <table style="width:100%"><thead><tr><th>Désignation</th><th>N° de série</th><th>Garantie</th><th style="text-align:right">Qté</th><th style="text-align:right">Prix unitaire</th><th style="text-align:right">Total</th></tr></thead><tbody>
-  ${v.lignes.map(l => `<tr><td>${esc(l.nom)}</td><td>${esc(l.serie || "")}</td><td>${l.garantie_mois ? "jusqu'au " + finGarantie(v, l) : ""}</td><td style="text-align:right">${l.qte}</td><td style="text-align:right">${F(l.pu)}</td><td style="text-align:right">${F(l.qte * l.pu)}</td></tr>`).join("")}</tbody></table>
-  <table class="tot">${tv ? `<tr><td>Total HT</td><td style="text-align:right">${F(tv.ht)}</td></tr><tr><td>TVA ${tv.taux} %</td><td style="text-align:right">${F(tv.tva)}</td></tr>` : ""}<tr><td>Total${tv ? " TTC" : ""}</td><td style="text-align:right"><b>${F(v.total)}</b></td></tr><tr><td>Payé</td><td style="text-align:right">${F(v.paye)}</td></tr><tr><td><b>Reste à payer</b></td><td style="text-align:right"><b>${F(v.reste)}</b></td></tr></table>
+  ${v.lignes.map(l => { const pb = l.pu_brut ?? l.pu; return `<tr><td>${esc(l.nom)}${l.remise_pct ? `<br><span style="font-size:11px;color:#666">remise ${nf(l.remise_pct)} %</span>` : ""}</td><td>${esc(l.serie || "")}</td><td>${l.garantie_mois ? "jusqu'au " + finGarantie(v, l) : ""}</td><td style="text-align:right">${l.qte}</td><td style="text-align:right">${F(pb)}</td><td style="text-align:right">${F(l.qte * pb)}</td></tr>`; }).join("")}</tbody></table>
+  <table class="tot">${v.remise_accordee > 0 ? `<tr><td>Sous-total</td><td style="text-align:right">${F(v.total + v.remise_accordee)}</td></tr><tr><td>Remise accordée</td><td style="text-align:right">− ${F(v.remise_accordee)}</td></tr>` : ""}${tv ? `<tr><td>Total HT</td><td style="text-align:right">${F(tv.ht)}</td></tr><tr><td>TVA ${tv.taux} %</td><td style="text-align:right">${F(tv.tva)}</td></tr>` : ""}<tr><td>Total${tv ? " TTC" : ""}</td><td style="text-align:right"><b>${F(v.total)}</b></td></tr><tr><td>Payé</td><td style="text-align:right">${F(v.paye)}</td></tr><tr><td><b>Reste à payer</b></td><td style="text-align:right"><b>${F(v.reste)}</b></td></tr></table>
   <p style="margin-top:24px;font-size:12px;color:#555">${(v.paiements || []).map(p => `${dateFr(p.le.slice(0, 10))} : ${esc(p.mode)} ${F(p.montant)}`).join(" · ")}</p>
   <p style="margin-top:18px">Arrêtée la présente facture à la somme de : <b>${esc(enLettres(v.total))} francs CFA</b>${tv ? " TTC" : ""}.</p>
   <p style="margin-top:30px;font-size:12px;color:#555;border-top:1px solid #ddd;padding-top:10px">${esc(CFG.pied)} Montants en francs CFA.${mentionTVA() ? " " + esc(mentionTVA()) + "." : ""}${CFG.mentions ? "<br>" + esc(CFG.mentions) : ""}</p></div>`;
@@ -707,7 +723,7 @@ function recu(v) {
   d.querySelector("#bTk").onclick = () => imprimer(htmlTicket(v));
   d.querySelector("#bA4").onclick = () => imprimer(htmlFacture(v));
   d.querySelector("#bWa").onclick = () => {
-    const t = `${CFG.nom}\nReçu ${v.num} du ${dateFr(v.date)}\n${v.lignes.map(l => `${l.qte} × ${l.nom}${l.serie ? " (" + l.serie + ")" : ""} : ${nf(l.qte * l.pu)} F`).join("\n")}\nTotal : ${nf(v.total)} F${v.reste > 0 ? `\nReste à payer : ${nf(v.reste)} F` : ""}\n${v.lignes.filter(l => l.garantie_mois).map(l => `Garantie ${l.nom} jusqu'au ${finGarantie(v, l)}`).join("\n")}\nMerci ! ${CFG.site}`;
+    const t = `${CFG.nom}\nReçu ${v.num} du ${dateFr(v.date)}\n${v.lignes.map(l => `${l.qte} × ${l.nom}${l.serie ? " (" + l.serie + ")" : ""} : ${nf(l.qte * (l.pu_brut ?? l.pu))} F`).join("\n")}${v.remise_accordee > 0 ? `\nRemise : − ${nf(v.remise_accordee)} F` : ""}\nTotal : ${nf(v.total)} F${v.reste > 0 ? `\nReste à payer : ${nf(v.reste)} F` : ""}\n${v.lignes.filter(l => l.garantie_mois).map(l => `Garantie ${l.nom} jusqu'au ${finGarantie(v, l)}`).join("\n")}\nMerci ! ${CFG.site}`;
     let tel = (v.client?.tel || "").replace(/\D/g, ""); if (tel.length === 10) tel = "225" + tel;
     window.open("https://wa.me/" + tel + "?text=" + encodeURIComponent(t), "_blank", "noopener");
   };
@@ -834,7 +850,7 @@ function precommander() {
           acomptes, acompte: ac, reste: tot - ac, prevue: fd.prevue || "", notes: fd.notes.trim(), statut: "attente", vente: null };
         tx.set(cr, { aamm, n }); tx.set(doc(db, "precommandes", id), o); return { id, ...o };
       });
-      PANIER = []; fermer(); await compterAttentes(); afficher(); toast("Précommande " + pc.num + " enregistrée."); recuAcompte(pc);
+      PANIER = []; REM = { v: 0, t: "pct" }; fermer(); await compterAttentes(); afficher(); toast("Précommande " + pc.num + " enregistrée."); recuAcompte(pc);
     } catch (err) { toast("Échec : " + err.message, 1); $("bPreOk").disabled = false; }
   });
 }
@@ -1107,9 +1123,10 @@ function exportAchats() {
 
 function formCommande(gid) {
   const L0 = gid ? ACH.filter(a => (a.groupe || a.id) === gid) : [], e = L0.length > 0, a0 = L0[0] || {}, t = taux();
-  const ligne = (x = {}) => { const sel = x.code ? typeA(x) + "|" + x.code : ""; return `<div class="champs lA" data-id="${esc(x.id || "")}" style="grid-template-columns:minmax(0,2.4fr) .8fr 1fr 1fr .8fr auto;align-items:end;padding:10px;border:1px solid var(--line);border-radius:12px;background:#FBFAF6">
+  const ligne = (x = {}) => { const sel = x.code ? typeA(x) + "|" + x.code : ""; return `<div class="champs lA" data-id="${esc(x.id || "")}" style="grid-template-columns:minmax(0,2.2fr) .7fr 1fr 1fr .7fr .7fr auto;align-items:end;padding:10px;border:1px solid var(--line);border-radius:12px;background:#FBFAF6">
     <label>Article${selectArticle(sel)}</label><label>Quantité<input name="qte" inputmode="numeric" value="${esc(x.qte ?? "")}"></label>
-    <label>Prix<select name="mp"><option value="u">à l'unité</option><option value="lot">pour toute la ligne</option></select></label><label>Montant <i class="unite-dv"></i><input name="pu" inputmode="decimal" value="${esc(x.pu ?? (x.cout_u && !x.pu ? Math.round(x.cout_u) : ""))}"></label>
+    <label>Prix<select name="mp"><option value="u">à l'unité</option><option value="lot">pour toute la ligne</option></select></label><label>Montant <i class="unite-dv"></i><input name="pu" inputmode="decimal" value="${esc(x.pu_brut ?? x.pu ?? (x.cout_u && !x.pu ? Math.round(x.cout_u) : ""))}"></label>
+    <label>Remise %<input name="rem" inputmode="decimal" value="${esc(x.remise_pct || "")}" placeholder="0"></label>
     <label>Poids u. (g)<input name="poids" inputmode="numeric" value="${esc(x.poids_g || "")}" placeholder="auto"></label><button type="button" class="ghost petit" data-rm aria-label="Retirer">✕</button></div>`; };
   const d = fenetre(`<h2>${e ? "Commande du " + dateFr(a0.date) : "Nouvelle commande fournisseur"}</h2><p class="muted" style="margin:0 0 14px">Achetez en gros : indiquez le prix à l'unité ou le prix total de la ligne. Les frais de port du fournisseur sont répartis à la valeur ; le transport international se règle dans l'<b>envoi</b>.</p>
   <form id="fC"><div class="champs"><label>Date<input name="date" type="date" value="${esc(a0.date || aujourdhui())}" required></label>
@@ -1117,7 +1134,9 @@ function formCommande(gid) {
     <label>Devise des prix<select name="devise"><option value="EUR" ${(a0.devise || MEM.devise_achat || "EUR") === "EUR" ? "selected" : ""}>€ euro</option><option value="FCFA" ${(a0.devise || MEM.devise_achat) === "FCFA" ? "selected" : ""}>F CFA</option><option value="USD" disabled>$ (bientôt)</option></select></label>
     <label>Payé par<input name="payeur" list="la" value="${esc(a0.payeur || MOI.nom)}"><datalist id="la">${[...CFG.associes, "Caisse société"].map(x => `<option value="${esc(x)}">`).join("")}</datalist></label>
     <label>Envoi (transport)<select name="envoi"><option value="">— aucun / déjà inclus</option>${Object.values(ENV).map(x => `<option value="${esc(x.id)}" ${a0.envoi === x.id ? "selected" : ""}>${esc(x.ref || x.id)} · ${esc(x.mode)}</option>`).join("")}</select></label>
-    <label>Frais de port fournisseur <i class="unite-dv"></i><input name="frais" inputmode="decimal" value="${esc(e ? "0" : "0")}"><span class="aide">${e ? "Laissez 0 pour garder les frais déjà répartis" : "Réparti à la valeur entre les lignes"}</span></label></div>
+    <label>Frais de port fournisseur <i class="unite-dv"></i><input name="frais" inputmode="decimal" value="${esc(e ? "0" : "0")}"><span class="aide">${e ? "Laissez 0 pour garder les frais déjà répartis" : "Réparti à la valeur entre les lignes"}</span></label>
+    <label>Remise sur toute la commande<input name="remise" inputmode="decimal" value="${esc(a0.remise_cmd?.val || "")}" placeholder="0"><span class="aide">Code promo, réduction du vendeur… répartie à la valeur</span></label>
+    <label>Type de remise<select name="remise_type"><option value="pct">en %</option><option value="mt" ${a0.remise_cmd?.type === "mt" ? "selected" : ""}>en montant (même devise)</option></select></label></div>
   <div id="lignes" style="display:grid;gap:8px;margin-top:14px">${(e ? L0 : [{}]).map(ligne).join("")}</div>
   <p><button type="button" class="ghost petit" id="bL">${I("plus")} Ajouter un article</button></p>
   ${e ? "" : `<label class="case"><input type="checkbox" name="dep" checked> Enregistrer aussi le montant dans les dépenses</label>`}
@@ -1125,11 +1144,15 @@ function formCommande(gid) {
   <div class="pied">${e ? `<button type="button" class="danger" id="bDel">${I("poubelle")} Supprimer la commande</button>` : ""}<button type="button" class="ghost" data-fermer>Annuler</button><button class="vif">Enregistrer</button></div></form>`, false, true);
   const f = d.querySelector("#fC");
   const lire = () => [...f.querySelectorAll(".lA")].map(x => { const [type, code] = x.querySelector("[name=art]").value.split("|"), q = num(x.querySelector("[name=qte]").value) || 0, m = num(x.querySelector("[name=pu]").value) || 0, lot = x.querySelector("[name=mp]").value === "lot";
-    return { id: x.dataset.id, type, code, qte: q, pu: lot && q ? m / q : m, poids_g: num(x.querySelector("[name=poids]").value) || 0 }; }).filter(l => l.code);
+    const brut = lot && q ? m / q : m, rp = Math.min(100, Math.max(0, num(x.querySelector("[name=rem]").value) || 0));
+    return { id: x.dataset.id, type, code, qte: q, brut, rp, pu: brut * (1 - rp / 100), poids_g: num(x.querySelector("[name=poids]").value) || 0 }; }).filter(l => l.code);
   const calc = () => { f.querySelectorAll(".unite-dv").forEach(x => x.textContent = f.devise.value === "EUR" ? "(€)" : "(F)");
-    const L = lire(), dv = f.devise.value, val = L.reduce((s, l) => s + l.qte * l.pu, 0), fr = num(f.frais.value) || 0;
+    const L = lire(), dv = f.devise.value, val1 = L.reduce((s, l) => s + l.qte * l.pu, 0), rv = num(f.remise.value) || 0;
+    const G = Math.min(val1, f.remise_type.value === "pct" ? val1 * Math.min(rv, 100) / 100 : rv); if (G > 0 && val1) L.forEach(l => l.pu = l.pu * (1 - G / val1));
+    const val = L.reduce((s, l) => s + l.qte * l.pu, 0), fr = num(f.frais.value) || 0, remTot = L.reduce((s, l) => s + l.qte * (l.brut - l.pu), 0);
     L.forEach(l => { const old = L0.find(x => x.id === l.id); l.frais_u = fr ? enF(fr * (l.qte * l.pu / (val || 1)), dv) / (l.qte || 1) : (old?.frais_u || 0); l.devise = dv; l.taux = t; l.envoi = f.envoi.value; l.cu = enF(l.pu, dv) + l.frais_u; });
-    $("apc").innerHTML = L.length ? `<thead><tr><th>Article</th><th class="d">Qté</th><th class="d">Prix u.</th><th class="d">Port / u.</th><th class="d">Coût u. hors envoi</th><th class="d">Total</th></tr></thead><tbody>${L.map(l => `<tr><td>${esc(nomArticle(l.type, l.code))}</td><td class="d">${l.qte ? nf(l.qte) : "?"}</td><td class="d">${dv === "EUR" ? `<span class="muted">${nf(l.pu, 2)} € =</span> ` : ""}${F(enF(l.pu, dv))}</td><td class="d">${F(l.frais_u)}</td><td class="d"><b>${F(l.cu)}</b></td><td class="d">${F(l.cu * l.qte)}</td></tr>`).join("")}
+    $("apc").innerHTML = L.length ? `<thead><tr><th>Article</th><th class="d">Qté</th><th class="d">Prix u.</th><th class="d">Port / u.</th><th class="d">Coût u. hors envoi</th><th class="d">Total</th></tr></thead><tbody>${L.map(l => `<tr><td>${esc(nomArticle(l.type, l.code))}</td><td class="d">${l.qte ? nf(l.qte) : "?"}</td><td class="d">${l.brut - l.pu > 0.0001 ? `<s class="muted" style="font-size:12px">${dv === "EUR" ? nf(l.brut, 2) + " €" : F(l.brut)}</s> ` : ""}${dv === "EUR" ? `<span class="muted">${nf(l.pu, 2)} € =</span> ` : ""}${F(enF(l.pu, dv))}</td><td class="d">${F(l.frais_u)}</td><td class="d"><b>${F(l.cu)}</b></td><td class="d">${F(l.cu * l.qte)}</td></tr>`).join("")}
+      ${remTot > 0.0001 ? `<tr><td colspan="5" class="pos">Remises déduites (lignes + commande)</td><td class="d pos">− ${F(enF(remTot, dv))}${dv === "EUR" ? ` <span class="muted">(${nf(remTot, 2)} €)</span>` : ""}</td></tr>` : ""}
       <tr class="totaux"><td colspan="5">Total commande ${f.envoi.value ? "(+ part du transport de l'envoi)" : ""}</td><td class="d">${F(L.reduce((s, l) => s + l.cu * l.qte, 0))}</td></tr></tbody>` : ""; return L; };
   f.addEventListener("input", calc); f.addEventListener("change", calc); calc();
   $("bL").onclick = () => { $("lignes").insertAdjacentHTML("beforeend", ligne()); calc(); };
@@ -1138,7 +1161,7 @@ function formCommande(gid) {
   f.addEventListener("submit", async ev => {
     ev.preventDefault(); const L = calc(), fd = Object.fromEntries(new FormData(f)); if (fd.devise !== MEM.devise_achat) { MEM.devise_achat = fd.devise; garder(); } if (!L.length || L.some(l => !l.qte || !l.pu)) return toast("Chaque ligne doit avoir une quantité et un prix.", 1);
     const g = gid || nouvelId("CMD-"), b = writeBatch(db), now = new Date().toISOString(), gardes = [];
-    L.forEach((l, i) => { const id = l.id || g + "-" + Date.now().toString(36) + i, o = { date: fd.date, type: l.type, code: l.code, nom: nomArticle(l.type, l.code), qte: l.qte, pu: Math.round(l.pu * 10000) / 10000, devise: l.devise, taux: t, frais_u: l.frais_u, poids_g: l.poids_g || null,
+    L.forEach((l, i) => { const id = l.id || g + "-" + Date.now().toString(36) + i, o = { date: fd.date, type: l.type, code: l.code, nom: nomArticle(l.type, l.code), qte: l.qte, pu: Math.round(l.pu * 10000) / 10000, pu_brut: l.brut - l.pu > 0.0001 ? Math.round(l.brut * 10000) / 10000 : null, remise_pct: l.rp || null, remise_cmd: num(fd.remise) > 0 ? { val: num(fd.remise), type: fd.remise_type } : null, devise: l.devise, taux: t, frais_u: l.frais_u, poids_g: l.poids_g || null,
       envoi: fd.envoi || null, fournisseur: fd.fournisseur.trim(), site: fd.site.trim(), payeur: fd.payeur.trim(), groupe: g, saisi_par: MOI.nom, saisi_le: now, source: L0.find(x => x.id === l.id)?.source || "saisie" };
       b.set(doc(db, "achats", id), o); gardes.push(id); ACH = ACH.filter(x => x.id !== id).concat([{ id, ...o }]); });
     L0.filter(a => !gardes.includes(a.id)).forEach(a => { b.delete(doc(db, "achats", a.id)); ACH = ACH.filter(x => x.id !== a.id); });
