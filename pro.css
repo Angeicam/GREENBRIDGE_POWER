@@ -216,3 +216,16 @@ nav#menu a.ext{color:#9FB3A6;font-size:14px}
   .caisse .card:first-child>.champs:first-child,.caisse label{min-width:0}
 }
 @media (max-width:899px){ table.cartes tr.totaux{display:flex;justify-content:space-between;align-items:center;gap:12px} table.cartes tr.totaux td{padding:0!important} table.cartes tr.totaux td:last-child{font-size:17px;font-weight:800} }
+/* onglets lisibles partout */
+.onglets{flex-wrap:nowrap}.onglets button{flex:none;white-space:nowrap}
+.vars{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}.vars span{font-size:12px;background:#F2F0E9;border:1px solid var(--line);border-radius:999px;padding:2px 9px;color:var(--ink)}
+.choix-opt{display:flex;flex-wrap:wrap;gap:8px}.choix-opt button{background:#fff;color:var(--ink);border:1.5px solid var(--line);border-radius:14px;min-height:50px;padding:0 18px;font-weight:600}
+.choix-opt button.on{background:var(--vert);color:#fff;border-color:var(--vert)}
+@media (max-width:899px){
+  .onglets{gap:8px;border-bottom:0;margin:0 -14px 16px;padding:2px 14px 4px;scrollbar-width:none}
+  .onglets::-webkit-scrollbar{display:none}
+  .onglets button{min-height:42px;padding:0 16px;border:1px solid var(--line);border-radius:999px;background:#fff;color:var(--ink);font-size:14px;font-weight:600}
+  .onglets button.on{background:var(--vert);border-color:var(--vert);color:#fff}
+  .card .h{flex-wrap:wrap;row-gap:4px}.card .h small{flex-basis:100%;font-size:13px;line-height:1.35}
+  .champs .case{min-height:44px}
+}

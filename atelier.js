@@ -498,7 +498,9 @@ async function vPack(id) {
         tx.set(doc(db, "packs", u.serie), { modele: modEff, carte: $("carte").value.trim(), technicien: $("tech").value.trim(), notes: $("notes").value.trim(), statut: $("statut").value,
           monte_le: monte, modifie_le: now, cree_le: p?.cree_le || now, sav: p?.sav || [], vendu_le: p?.vendu_le || null, vente: p?.vente || null });
         tx.set(doc(db, "packs_public", u.serie), { modele: modEff, monte_le: monte });
-        if (stk) { const q = { ...(stk.exists() ? stk.data().q || {} : {}) }; q[EMP_DEF] = (q[EMP_DEF] || 0) + 1; tx.set(stk.ref, { q });
+        if (stk) { const sd = stk.exists() ? stk.data() : {}, q = { ...(sd.q || {}) }, vide = { ...(sd.vide || {}) }; q[EMP_DEF] = (q[EMP_DEF] || 0) + 1;
+          const ev = (vide[EMP_DEF] || 0) > 0 ? EMP_DEF : Object.keys(vide).find(k => vide[k] > 0); if (ev) vide[ev] -= 1;   // une coque vide en stock devient ce pack
+          tx.set(stk.ref, { q, vide }, { merge: true });
           tx.set(doc(db, "mouvements", "AT-" + u.serie), { date: monte, le: now, code: codeStock, emplacement: EMP_DEF, qte: 1, type: "atelier", ref: u.serie, par: $("tech").value.trim() }); }
         if (nomc && nomc.exists()) (nomc.data().lignes || []).forEach((l, i) => tx.set(doc(db, "mouvements_comp", "AT-" + u.serie + "-" + i), { date: monte, le: now, code: l.comp, qte: -(+l.qte || 0), type: "atelier", produit: codeStock, ref: u.serie, par: $("tech").value.trim() }));
         const pos = {}; tout.forEach(x => { pos[x.groupe] = (pos[x.groupe] || 0) + 1; });
