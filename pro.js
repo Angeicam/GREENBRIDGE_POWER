@@ -58,7 +58,7 @@ function cellsDe(code) {
   if (ls.length) return { n: ls.reduce((s, l) => s + (+l.qte || 0), 0), comp: ls[0].comp };
   return { n: +C[code]?.nb_cellules || 0, comp: "" };
 }
-const etatStock = s => { const d = s && s.exists() ? s.data() : {}; return { q: { ...(d.q || {}) }, vide: { ...(d.vide || {}) }, v: JSON.parse(JSON.stringify(d.v || {})) }; };
+const etatStock = s => { const d = s && s.exists() ? s.data() : {}; return { q: { ...(d.q || {}) }, vide: { ...(d.vide || {}) }, depot: { ...(d.depot || {}) }, v: JSON.parse(JSON.stringify(d.v || {})) }; };
 const ecrireStock = (tx, code, st) => { tx.set(doc(db, "stocks", code), st, { merge: true }); STK[code] = st; };
 const ajVar = (st, lib, emp, n, seulementSiDispo) => { if (!lib) return; const m = st.v[lib] = st.v[lib] || {}; if (seulementSiDispo && n < 0) n = -Math.min(-n, Math.max(0, m[emp] || 0)); m[emp] = (m[emp] || 0) + n; };
 const cellComps = () => Object.values(COMP).filter(x => (x.categorie || "") === "Cellules").sort((a, b) => a.nom.localeCompare(b.nom));
@@ -223,7 +223,7 @@ async function accesEnAttente(existe) {
 }
 // ---------- droits d'ecriture : le proprietaire a tout ; les autres demandent, onglet par onglet
 const MODULES = { ventes: "Caisse, ventes et encaissements", stock: "Stock des produits", produits: "Produits, marges et nomenclatures", achats: "Achats, envois et composants", finances: "Dépenses et apports", reglages: "Réglages (société, objectifs, listes, import)", atelier: "Atelier (lots, tests, packs)" };
-const PAGE_MOD = { caisse: "ventes", ventes: "ventes", vente: "ventes", credits: "ventes", precommandes: "ventes", precommande: "ventes", stock: "stock", produits: "produits", produit: "produits", achats: "achats", depenses: "finances", reglages: "reglages" };
+const PAGE_MOD = { caisse: "ventes", ventes: "ventes", vente: "ventes", credits: "ventes", revendeurs: "ventes", revendeur: "ventes", precommandes: "ventes", precommande: "ventes", stock: "stock", produits: "produits", produit: "produits", achats: "achats", depenses: "finances", reglages: "reglages" };
 const peut = m => MOI.admin || !!MOI.droits?.[m] || (MOI.role === "vendeur" && ["ventes", "stock"].includes(m)) || (MOI.role === "technicien" && ["stock", "atelier"].includes(m));
 let DEMANDES = [];
 async function chargerBase() {
@@ -256,7 +256,7 @@ async function photos() { if (PH) return PH; PH = {}; (await getDocs(collection(
 // ---------- navigation ----------
 const PAGES = [
   ["accueil", "Tableau de bord", "bord", ["associe"]], ["pilotage", "Pilotage et trésorerie", "cible", ["associe"]], ["caisse", "Caisse", "caisse", ["associe", "vendeur"]], ["ventes", "Ventes", "ventes", ["associe", "vendeur"]],
-  ["credits", "À encaisser", "credits", ["associe", "vendeur"]], ["precommandes", "Précommandes", "achats", ["associe", "vendeur"]], ["stock", "Stock", "stock", ["associe", "vendeur", "technicien"]],
+  ["credits", "À encaisser", "credits", ["associe", "vendeur"]], ["precommandes", "Précommandes", "achats", ["associe", "vendeur"]], ["revendeurs", "Revendeurs et dépôts", "associes", ["associe", "vendeur"]], ["stock", "Stock", "stock", ["associe", "vendeur", "technicien"]],
   ["produits", "Produits et marges", "produits", ["associe"]], ["achats", "Achats", "achats", ["associe"]], ["depenses", "Dépenses et apports", "depenses", ["associe"]], ["associes", "Associés", "associes", ["associe"]],
   ["rapports", "Rapports", "rapports", ["associe"]], ["journal", "Journal d'activité", "inventaire", ["associe"], "admin"], ["reglages", "Réglages", "reglages", ["associe"]]];
 const pageVisible = p => p[3].includes(MOI.role) && (p[4] !== "admin" || MOI.admin);
@@ -299,12 +299,12 @@ async function afficher() {
   if (!MOI.role) return;
   let [, page = "", arg = ""] = (location.hash || "#/").split("/").map(decodeURIComponent); page = page.split("?")[0];
   const autorise = PAGES.filter(pageVisible).map(p => p[0]);
-  const parent = { vente: "ventes", produit: "produits", associe: "associes", precommande: "precommandes" };
+  const parent = { vente: "ventes", produit: "produits", associe: "associes", precommande: "precommandes", revendeur: "revendeurs" };
   if (parent[page] && !autorise.includes(parent[page])) page = "";
   if (!parent[page] && !autorise.includes(page)) page = autorise[0];
   menu(parent[page] || page); arreterCamera(); pageVue(page + (arg ? "/" + arg : ""));
   V.innerHTML = '<p class="charge">Chargement…</p>';
-  try { await ({ accueil: vAccueil, pilotage: vPilotage, caisse: vCaisse, ventes: vVentes, vente: vVente, produit: vProduit, associe: vAssocie, achats: vAchats, credits: vCredits, journal: vJournal, precommandes: vPrecommandes, precommande: vPrecommande, stock: vStock, produits: vProduits, depenses: vDepenses, associes: vAssocies, rapports: vRapports, reglages: vReglages })[page](arg); }
+  try { await ({ accueil: vAccueil, pilotage: vPilotage, caisse: vCaisse, ventes: vVentes, vente: vVente, produit: vProduit, associe: vAssocie, achats: vAchats, credits: vCredits, journal: vJournal, precommandes: vPrecommandes, precommande: vPrecommande, revendeurs: vRevendeurs, revendeur: vRevendeur, stock: vStock, produits: vProduits, depenses: vDepenses, associes: vAssocies, rapports: vRapports, reglages: vReglages })[page](arg); }
   catch (e) { console.error(e); V.innerHTML = `<div class="card"><b>Une erreur est survenue.</b><p class="muted">${esc(e.message || e)}</p></div>`; }
   const mod = PAGE_MOD[page], lecture = mod && !peut(mod);
   document.body.classList.toggle("lecture", !!lecture); document.body.dataset.module = mod || "";
@@ -579,7 +579,7 @@ function totauxPanier() {
   return { brut, s1, G, tot, remise: brut - tot };
 }
 async function vCaisse() {
-  const ph = await photos(); const emps = CFG.emplacements; if (!emps.includes(MEM.emp)) MEM.emp = CFG.emplacement_defaut || emps[0];
+  const ph = await photos(); try { await chargerRev(); } catch (e) { REV = REV || {}; } const emps = CFG.emplacements; if (!emps.includes(MEM.emp)) MEM.emp = CFG.emplacement_defaut || emps[0];
   MODE = MODE || CFG.modes[0];
   const prods = enVente(), cats = [...new Set(prods.map(p => p.categorie || "Autres"))];
   V.innerHTML = entete("Caisse", `Vendeur : <b>${esc(MOI.nom)}</b>`, `<label style="min-width:200px">Point de vente<select id="emp">${emps.map(e => `<option ${e === MEM.emp ? "selected" : ""}>${esc(e)}</option>`).join("")}</select></label>`) +
@@ -601,7 +601,7 @@ async function vCaisse() {
         <label>Montant reçu<input id="recu" inputmode="numeric" placeholder="= total"></label>
         <label>Date de la vente<input id="dv" type="date" value="${esc(DATE_V || aujourdhui())}" max="${aujourdhui()}"></label>
         <label>Pays<select id="pays">${CFG.pays.map(p => `<option ${p === (MEM.pays || CFG.pays[0]) ? "selected" : ""}>${esc(p)}</option>`).join("")}</select></label>
-        <label>Client<input id="cli" placeholder="Nom (facultatif)" autocomplete="off" value="${esc(PRECO?.client?.nom || "")}"></label>
+        <label>Client<input id="cli" placeholder="Nom (facultatif)" autocomplete="off" list="dlRev" value="${esc(PRECO?.client?.nom || "")}"><datalist id="dlRev">${Object.values(REV || {}).map(r => `<option value="${esc(r.nom)}">`).join("")}</datalist></label>
         <label>Téléphone<input id="tel" inputmode="tel" placeholder="Pour le reçu WhatsApp" autocomplete="off" value="${esc(PRECO?.client?.tel || "")}"></label>
       </div>
       <div class="rendu" id="rendu"></div>
@@ -688,7 +688,7 @@ function dessinerPanier() {
 async function encaisser() {
   if (!PANIER.length) return toast("Le panier est vide.", 1);
   const T = totauxPanier(), tot = T.tot, dejaPre = PRECO?.acompte || 0, du = Math.max(0, tot - dejaPre), r = num($("recu").value), nouveau = r === null ? du : Math.min(r, du), paye = dejaPre + nouveau, reste = tot - paye, pre = PRECO;
-  const cli = { nom: $("cli").value.trim(), tel: $("tel").value.trim() };
+  const cli = { nom: $("cli").value.trim(), tel: $("tel").value.trim() }, rvC = Object.values(REV || {}).find(r => cli.nom && r.nom.toLowerCase() === cli.nom.toLowerCase());
   if (reste > 0 && !cli.nom) return toast("Vente à crédit : indiquez le nom du client.", 1);
   $("bEnc").disabled = true;
   const now = new Date(), auj = aujourdhui(), date = ($("dv")?.value && $("dv").value <= auj) ? $("dv").value : auj, aamm = auj.slice(2, 4) + auj.slice(5, 7), emp = MEM.emp;   // numero = mois de saisie (jamais de doublon)
@@ -704,7 +704,7 @@ async function encaisser() {
       if (pre) { const ps = await tx.get(doc(db, "precommandes", pre.id)); if (!ps.exists() || ps.data().statut !== "attente") throw new Error("la précommande " + pre.num + " n'est plus en attente."); }
       const v = { num: id, date, le: now.toISOString(), vendeur: MOI.nom, vendeur_uid: MOI.uid, emplacement: emp, pays: $("pays").value, client: cli, lignes, total: tot,
         paiements: [...(pre ? (pre.acomptes || []).map(a => ({ ...a, acompte: true })) : []), ...(nouveau > 0 ? [{ le: now.toISOString(), mode: MODE, montant: nouveau, recu: r ?? nouveau, par: MOI.nom }] : [])], paye, reste, statut: reste > 0 ? "credit" : "payee", source: pre ? "precommande" : "caisse",
-        ...(pre ? { precommande: pre.id } : {}), ...(T.remise > 0 ? { remise_accordee: T.remise, remise_ticket: T.G ? { v: REM.v, t: REM.t, montant: T.G } : null } : {}), ...(date !== auj ? { antidatee: true, saisie_le: now.toISOString() } : {}), remise: lignes.reduce((s, l) => s + Math.max(0, ((+P[l.code]?.prix_vente || 0) - l.pu) * l.qte), 0),
+        ...(pre ? { precommande: pre.id } : {}), ...(rvC ? { revendeur: rvC.id } : {}), ...(T.remise > 0 ? { remise_accordee: T.remise, remise_ticket: T.G ? { v: REM.v, t: REM.t, montant: T.G } : null } : {}), ...(date !== auj ? { antidatee: true, saisie_le: now.toISOString() } : {}), remise: lignes.reduce((s, l) => s + Math.max(0, ((+P[l.code]?.prix_vente || 0) - l.pu) * l.qte), 0),
         validation: MOI.admin ? "validee" : "a_valider", ...(MOI.admin ? { validee_par: MOI.nom, validee_le: now.toISOString() } : {}) };
       if (pre) tx.update(doc(db, "precommandes", pre.id), { statut: "livree", vente: id, livree_le: now.toISOString(), livree_par: MOI.nom });
       tx.set(cr, { aamm, n }); tx.set(doc(db, "ventes", id), v);
@@ -832,7 +832,7 @@ async function annulerVente(v, extra = {}) {
   await runTransaction(db, async tx => {
     const codes = [...new Set(v.lignes.map(l => l.code))], ss = await Promise.all(codes.map(c => tx.get(doc(db, "stocks", c))));
     const emp = v.emplacement || CFG.emplacement_defaut;
-    if (v.source !== "import") codes.forEach((c, i) => { const st = etatStock(ss[i]); const n = v.lignes.filter(l => l.code === c).reduce((s, l) => s + l.qte, 0); st.q[emp] = (st.q[emp] || 0) + n;
+    if (v.source !== "import") codes.forEach((c, i) => { const st = etatStock(ss[i]); const n = v.lignes.filter(l => l.code === c).reduce((s, l) => s + l.qte, 0); if (v.source === "depot" && v.revendeur) st.depot[v.revendeur] = (st.depot[v.revendeur] || 0) + n; else st.q[emp] = (st.q[emp] || 0) + n;
       v.lignes.filter(l => l.code === c && l.var).forEach(l => ajVar(st, l.var, emp, l.qte)); ecrireStock(tx, c, st);
       tx.set(doc(db, "mouvements", v.id + "-ANN-" + c), { date: aujourdhui(), le: new Date().toISOString(), code: c, emplacement: emp, qte: n, type: "annulation", ref: v.id, par: MOI.nom }); });
     for (const l of v.lignes.filter(l => l.serie)) tx.update(doc(db, "packs", l.serie), { statut: "stock", vendu_le: null, vente: null });
@@ -1040,16 +1040,150 @@ async function vCredits() {
   V.querySelectorAll("[data-pay]").forEach(b => b.onclick = () => paiement(vs.find(v => v.id === b.dataset.pay)));
 }
 
+// =====================================================================  REVENDEURS ET DEPOTS
+// Depot : les appareils restent a nous (stock « chez le revendeur ») jusqu'a ce qu'il declare une vente.
+// Vente a credit : l'appareil est vendu tout de suite, il paie peu a peu. Les deux finissent en ventes « à encaisser ».
+let REV = null;
+const chargerRev = async () => (REV = Object.fromEntries((await toutes("revendeurs")).map(r => [r.id, r])));
+const depotDe = (code, pid) => { const d = STK[code]?.depot || {}; return pid ? (d[pid] || 0) : Object.values(d).reduce((a, b) => a + b, 0); };
+const prixRev = (r, code) => Math.round((+P[code]?.prix_vente || 0) * (1 - (+r.remise || 0) / 100));
+async function numeroVente(tx) {
+  const auj = aujourdhui(), aamm = auj.slice(2, 4) + auj.slice(5, 7), cr = doc(db, "compteurs", "ventes"), cs = await tx.get(cr);
+  const n = cs.exists() && cs.data().aamm === aamm ? cs.data().n + 1 : 1; return { id: "V-" + aamm + "-" + String(n).padStart(4, "0"), ecrire: () => tx.set(cr, { aamm, n }) };
+}
+async function vRevendeurs() {
+  await chargerRev(); const rs = Object.values(REV).sort((a, b) => a.nom.localeCompare(b.nom));
+  const dus = actives(await enCache("credits", "ventes", async () => (await getDocs(query(collection(db, "ventes"), where("reste", ">", 0)))).docs.map(d => ({ id: d.id, ...d.data() }))));
+  const du = id => dus.filter(v => v.revendeur === id).reduce((s, v) => s + v.reste, 0), chez = id => Object.keys(STK).reduce((s, c) => s + depotDe(c, id), 0);
+  const valChez = id => Object.keys(STK).reduce((s, c) => s + depotDe(c, id) * (+P[c]?.prix_vente || 0), 0);
+  V.innerHTML = entete("Revendeurs et dépôts", "Savoir chez qui sont vos appareils, combien, et ce qu'on vous doit. Dépôt : l'appareil reste à vous jusqu'à ce qu'il soit vendu. Crédit : il est vendu, le client paie peu à peu.",
+    `<button class="vif" id="bNR">${I("plus")} Nouveau revendeur ou client</button>`) +
+  `<div class="grille g4 kpis" style="margin-bottom:16px">
+    <div class="card kpi"><div class="ic">${I("stock")}</div><div><span>Appareils en dépôt</span><b>${nf(rs.reduce((s, r) => s + chez(r.id), 0))}</b><span>chez ${rs.filter(r => chez(r.id) > 0).length} revendeur(s)</span></div></div>
+    <div class="card kpi"><div class="ic bleu">${I("ventes")}</div><div><span>Valeur en dépôt</span><b>${F(rs.reduce((s, r) => s + valChez(r.id), 0))}</b><span>au prix boutique</span></div></div>
+    <div class="card kpi"><div class="ic rouge">${I("credits")}</div><div><span>Ils vous doivent</span><b>${F(rs.reduce((s, r) => s + du(r.id), 0))}</b><span>ventes déclarées et crédits</span></div></div></div>
+  <div class="card">${rs.length ? `<div class="scroll"><table><thead><tr><th>Revendeur / client</th><th>Téléphone</th><th class="d">Appareils en dépôt</th><th class="d">Reste à payer</th><th></th></tr></thead><tbody>
+    ${rs.map(r => `<tr class="clic" data-href="#/revendeur/${esc(r.id)}"><td><b>${esc(r.nom)}</b><br><span class="muted">${esc(r.type === "client" ? "Client" : "Revendeur")}${r.ville ? " · " + esc(r.ville) : ""}${+r.remise ? " · remise " + nf(r.remise) + " %" : ""}</span></td><td>${esc(r.tel || "—")}</td><td class="d"><b>${chez(r.id) || "—"}</b></td><td class="d ${du(r.id) ? "neg" : ""}"><b>${du(r.id) ? F(du(r.id)) : "—"}</b></td><td class="d"><span class="lien">Ouvrir ›</span></td></tr>`).join("")}</tbody></table></div>`
+    : vide("associes", "Aucun revendeur pour l'instant", "Ajoutez vos revendeurs et les clients qui paient en plusieurs fois.")}</div>`;
+  $("bNR").onclick = () => formRevendeur();
+}
+function formRevendeur(r) {
+  const e = !!r; r = r || { nom: "", tel: "", ville: "", type: "revendeur", remise: "", note: "" };
+  const d = fenetre(`<h2>${e ? esc(r.nom) : "Nouveau revendeur ou client"}</h2><form id="fR"><div class="champs">
+    <label>Nom<input name="nom" value="${esc(r.nom)}" required></label><label>Téléphone<input name="tel" inputmode="tel" value="${esc(r.tel || "")}"></label>
+    <label>Ville / quartier<input name="ville" value="${esc(r.ville || "")}"></label><label>Type<select name="type"><option value="revendeur">Revendeur (dépôt-vente)</option><option value="client" ${r.type === "client" ? "selected" : ""}>Client qui paie en plusieurs fois</option></select></label>
+    <label>Remise accordée (%)<input name="remise" inputmode="decimal" value="${esc(r.remise || "")}" placeholder="0"><span class="aide">Prix proposé = prix boutique − remise</span></label>
+    <label class="large">Note<input name="note" value="${esc(r.note || "")}" placeholder="Boutique au marché d'Adjamé…"></label></div>
+    <div class="pied"><button type="button" class="ghost" data-fermer>Annuler</button><button class="vif">Enregistrer</button></div></form>`);
+  d.querySelector("#fR").addEventListener("submit", async ev => { ev.preventDefault(); const fd = Object.fromEntries(new FormData(ev.target)), id = r.id || nouvelId("R-");
+    const o = { nom: fd.nom.trim(), tel: fd.tel.trim(), ville: fd.ville.trim(), type: fd.type, remise: num(fd.remise) || 0, note: fd.note.trim(), ...(e ? {} : { cree_le: new Date().toISOString(), cree_par: MOI.nom }) };
+    await setDoc(doc(db, "revendeurs", id), o, { merge: true }); invalider("revendeurs"); fermer(); toast(o.nom + " enregistré."); e ? afficher() : go("#/revendeur/" + id); });
+}
+async function vRevendeur(id) {
+  await chargerRev(); const r = REV[id]; if (!r) { V.innerHTML = entete("Introuvable") + `<a class="btn ghost" href="#/revendeurs">${I("retour")} Revendeurs</a>`; return; }
+  const [vs0, mv0] = await Promise.all([getDocs(query(collection(db, "ventes"), where("revendeur", "==", id))), getDocs(query(collection(db, "mouvements"), where("revendeur", "==", id)))]);
+  const vs = actives(vs0.docs.map(d => ({ id: d.id, ...d.data() }))).sort((a, b) => (b.le || b.date).localeCompare(a.le || a.date)), mv = mv0.docs.map(d => d.data());
+  const codes = [...new Set([...Object.keys(STK).filter(c => depotDe(c, id)), ...vs.flatMap(v => v.lignes.map(l => l.code)), ...mv.map(m => m.code)])].filter(c => P[c]);
+  const lig = codes.map(c => ({ c, chez: depotDe(c, id), confies: mv.filter(m => m.code === c && m.type === "depot" && !m.miroir).reduce((s, m) => s - m.qte, 0), rendus: mv.filter(m => m.code === c && m.type === "retour_depot" && !m.miroir).reduce((s, m) => s + m.qte, 0),
+    vendus: vs.filter(v => v.source === "depot").reduce((s, v) => s + v.lignes.filter(l => l.code === c).reduce((a, l) => a + l.qte, 0), 0), credit: vs.filter(v => v.source !== "depot").reduce((s, v) => s + v.lignes.filter(l => l.code === c).reduce((a, l) => a + l.qte, 0), 0) }));
+  const du = vs.reduce((s, v) => s + (v.reste || 0), 0), paye = vs.reduce((s, v) => s + (v.paye || 0), 0), chezT = lig.reduce((s, l) => s + l.chez, 0);
+  const pays = vs.flatMap(v => (v.paiements || []).map(p => ({ ...p, num: v.num }))).sort((a, b) => b.le.localeCompare(a.le));
+  const hist = [...mv.filter(m => !m.miroir && m.type !== "vente").map(m => ({ le: m.le, t: m.type === "depot" ? `Confié : ${-m.qte} × ${esc(P[m.code]?.nom || m.code)} (depuis ${esc(m.emplacement)})` : `Rendu : ${m.qte} × ${esc(P[m.code]?.nom || m.code)} (vers ${esc(m.emplacement)})`, par: m.par })),
+    ...vs.map(v => ({ le: v.le || v.date, t: `${v.source === "depot" ? "Vente déclarée" : "Vente à crédit"} ${esc(v.num)} : ${esc(v.lignes.map(l => (l.qte > 1 ? l.qte + " × " : "") + l.nom).join(", "))} · ${F(v.total)}`, par: v.vendeur, href: "#/vente/" + v.id })),
+    ...pays.map(p => ({ le: p.le, t: `Paiement ${F(p.montant)} (${esc(p.mode || "")}) sur ${esc(p.num)}`, par: p.par }))].sort((a, b) => (b.le || "").localeCompare(a.le || ""));
+  V.innerHTML = entete(esc(r.nom), `${r.type === "client" ? "Client qui paie en plusieurs fois" : "Revendeur"}${r.ville ? " · " + esc(r.ville) : ""}${r.tel ? " · " + esc(r.tel) : ""}${+r.remise ? " · remise " + nf(r.remise) + " %" : ""}`,
+    `<a class="btn ghost" href="#/revendeurs">${I("retour")} Revendeurs</a><button class="ghost" id="bEdR">Modifier</button><button class="ghost" id="bRet">${I("transfert")} Retour</button><button class="ghost" id="bDec">${I("ventes")} Il a vendu</button><button class="ghost" id="bCre">${I("credits")} Vente à crédit</button><button class="vif" id="bDep">${I("stock")} Confier des appareils</button>`) +
+  `<div class="grille g4 kpis" style="margin-bottom:16px">
+    <div class="card kpi"><div class="ic">${I("stock")}</div><div><span>Appareils chez lui (dépôt)</span><b>${chezT}</b><span>toujours à vous</span></div></div>
+    <div class="card kpi"><div class="ic rouge">${I("credits")}</div><div><span>Reste à payer</span><b class="${du ? "neg" : ""}">${F(du)}</b></div></div>
+    <div class="card kpi"><div class="ic bleu">${I("ok")}</div><div><span>Déjà payé</span><b>${F(paye)}</b><span>${pays[0] ? "dernier : " + dateFr(pays[0].le.slice(0, 10)) : ""}</span></div></div></div>
+  ${du ? `<div style="margin-bottom:16px"><button class="vif" id="bPay" style="min-height:52px">${I("ok")} Encaisser un paiement</button></div>` : ""}
+  <div class="card" style="margin-bottom:16px"><div class="h">Appareils</div>${lig.length ? `<div class="scroll"><table><thead><tr><th>Produit</th><th class="d">Confiés</th><th class="d">Vendus (déclarés)</th><th class="d">Rendus</th><th class="d">Encore chez lui</th><th class="d">Achetés à crédit</th></tr></thead><tbody>
+    ${lig.map(l => `<tr><td><b>${esc(P[l.c].nom)}</b></td><td class="d">${l.confies || "—"}</td><td class="d">${l.vendus || "—"}</td><td class="d">${l.rendus || "—"}</td><td class="d"><b>${l.chez || "—"}</b></td><td class="d">${l.credit || "—"}</td></tr>`).join("")}</tbody></table></div>` : '<p class="muted">Aucun appareil pour l\'instant.</p>'}</div>
+  <div class="card" style="margin-bottom:16px"><div class="h">Ventes à encaisser</div>${vs.filter(v => v.reste > 0).length ? `<div class="scroll"><table><thead><tr><th>N°</th><th>Date</th><th>Produits</th><th class="d">Total</th><th class="d">Reste</th></tr></thead><tbody>
+    ${vs.filter(v => v.reste > 0).map(v => `<tr class="clic" data-href="#/vente/${esc(v.id)}"><td><b>${esc(v.num)}</b>${puceValid(v)}</td><td>${dateFr(v.date)}</td><td style="white-space:normal">${esc(v.lignes.map(l => (l.qte > 1 ? l.qte + " × " : "") + l.nom).join(", "))}</td><td class="d">${F(v.total)}</td><td class="d neg"><b>${F(v.reste)}</b></td></tr>`).join("")}</tbody></table></div>` : '<p class="muted">Tout est payé.</p>'}</div>
+  <div class="card"><div class="h">Historique</div>${hist.length ? `<div class="scroll"><table><tbody>${hist.slice(0, 60).map(h => `<tr ${h.href ? `class="clic" data-href="${h.href}"` : ""}><td>${dateFr((h.le || "").slice(0, 10))}</td><td style="white-space:normal">${h.t}</td><td class="muted">${esc(h.par || "")}</td></tr>`).join("")}</tbody></table></div>` : '<p class="muted">Rien pour l\'instant.</p>'}</div>`;
+  $("bEdR").onclick = () => formRevendeur(r);
+  $("bDep").onclick = () => mouvementRev(r, "depot"); $("bRet").onclick = () => mouvementRev(r, "retour"); $("bDec").onclick = () => mouvementRev(r, "declare"); $("bCre").onclick = () => mouvementRev(r, "credit");
+  if ($("bPay")) $("bPay").onclick = () => payerRev(r, vs.filter(v => v.reste > 0).sort((a, b) => (a.date + (a.le || "")).localeCompare(b.date + (b.le || ""))));
+}
+// depot | retour | declare (il a vendu, depuis le depot) | credit (vendu tout de suite, depuis la boutique)
+function mouvementRev(r, mode) {
+  const emps = CFG.emplacements, enDepot = Object.values(P).filter(p => depotDe(p.code, r.id) > 0), prods = mode === "depot" || mode === "credit" ? enVente() : enDepot;
+  if (!prods.length) return toast(mode === "retour" ? "Aucun appareil en dépôt chez " + r.nom + "." : "Aucun appareil en dépôt : déclarez d'abord un dépôt.", 1);
+  const T = { depot: ["Confier des appareils", `Les appareils sortent de la boutique et restent à vous chez ${esc(r.nom)}, jusqu'à ce qu'il les vende.`, "Confier"],
+    retour: ["Retour d'appareils", `${esc(r.nom)} vous rend des appareils non vendus : ils reviennent en boutique.`, "Enregistrer le retour"],
+    declare: ["Il a vendu des appareils", `${esc(r.nom)} a vendu des appareils de son dépôt. Cela crée une vente à encaisser à son nom ; il paie maintenant ou plus tard.`, "Enregistrer la vente"],
+    credit: ["Vente à crédit", `Les appareils sont vendus à ${esc(r.nom)} tout de suite ; il paie peu à peu.`, "Enregistrer la vente"] }[mode], prix = mode === "declare" || mode === "credit";
+  const ligne = () => `<div class="champs rL" style="grid-template-columns:minmax(0,2.2fr) .8fr ${prix ? "1fr " : ""}auto;align-items:end;margin-bottom:8px"><label>Produit<select name="c">${prods.map(p => `<option value="${esc(p.code)}">${esc(p.nom)}${mode === "retour" || mode === "declare" ? ` (${depotDe(p.code, r.id)} chez lui)` : ""}</option>`).join("")}</select></label><label>Quantité<input name="q" inputmode="numeric" value="1"></label>${prix ? `<label>Prix unitaire<input name="pu" inputmode="numeric"></label>` : ""}<button type="button" class="ghost petit" data-rm>✕</button></div>`;
+  const d = fenetre(`<h2>${T[0]}</h2><p class="muted" style="margin:0 0 14px">${T[1]}</p><form id="fM"><div id="rl">${ligne()}</div><p><button type="button" class="ghost petit" id="bAj">${I("plus")} Autre produit</button></p>
+    <div class="champs">${mode !== "declare" ? `<label>${mode === "retour" ? "Revient à" : "Sort de"}<select name="emp">${emps.map(e => `<option ${e === (MEM.emp || CFG.emplacement_defaut) ? "selected" : ""}>${esc(e)}</option>`).join("")}</select></label>` : ""}
+      ${prix ? `<label>Payé maintenant<input name="paye" inputmode="numeric" placeholder="0"></label><label>Mode<select name="mode">${CFG.modes.map(m => `<option>${esc(m)}</option>`).join("")}</select></label>` : ""}<label class="large">Note<input name="note"></label></div>
+    <p class="muted" id="rInfo"></p><div class="pied"><button type="button" class="ghost" data-fermer>Annuler</button><button class="vif" id="bOkM">${T[2]}</button></div></form>`, false, true);
+  const f = d.querySelector("#fM");
+  const remplirPrix = x => { const pu = x.querySelector("[name=pu]"); if (pu && !pu.dataset.touche) pu.value = prixRev(r, x.querySelector("[name=c]").value); };
+  const lignes = () => [...f.querySelectorAll(".rL")].map(x => ({ code: x.querySelector("[name=c]").value, qte: num(x.querySelector("[name=q]").value) || 0, pu: prix ? num(x.querySelector("[name=pu]").value) || 0 : 0 })).filter(l => l.qte > 0);
+  const maj = () => { const L = lignes(), tot = L.reduce((s, l) => s + l.qte * l.pu, 0); $("rInfo").innerHTML = prix ? `Total <b>${F(tot)}</b>${num(f.paye.value) ? ` · reste à payer <b>${F(Math.max(0, tot - num(f.paye.value)))}</b>` : " · tout reste à payer"}` : `${L.reduce((s, l) => s + l.qte, 0)} appareil(s)`; };
+  f.querySelectorAll(".rL").forEach(remplirPrix); maj();
+  $("bAj").onclick = () => { $("rl").insertAdjacentHTML("beforeend", ligne()); remplirPrix([...f.querySelectorAll(".rL")].pop()); maj(); };
+  f.addEventListener("click", e => { if (e.target.closest("[data-rm]") && f.querySelectorAll(".rL").length > 1) { e.target.closest(".rL").remove(); maj(); } });
+  f.addEventListener("change", e => { if (e.target.name === "c") remplirPrix(e.target.closest(".rL")); maj(); });
+  f.addEventListener("input", e => { if (e.target.name === "pu") e.target.dataset.touche = 1; maj(); });
+  f.addEventListener("submit", async ev => {
+    ev.preventDefault(); const L = lignes(), emp = f.emp?.value, note = f.note.value.trim(); if (!L.length) return toast("Indiquez au moins une quantité.", 1);
+    const parCode = {}; L.forEach(l => parCode[l.code] = (parCode[l.code] || 0) + l.qte);
+    if (mode === "retour" || mode === "declare") for (const [c, q] of Object.entries(parCode)) if (q > depotDe(c, r.id)) return toast(`${r.nom} n'a que ${depotDe(c, r.id)} × ${P[c].nom} en dépôt.`, 1);
+    $("bOkM").disabled = true; const now = new Date().toISOString(), date = aujourdhui();
+    try {
+      const v = await runTransaction(db, async tx => {
+        const codes = Object.keys(parCode), ss = await Promise.all(codes.map(c => tx.get(doc(db, "stocks", c)))), nv = prix ? await numeroVente(tx) : null, id = nv?.id || nouvelId("D-");
+        codes.forEach((c, i) => { const st = etatStock(ss[i]), q = parCode[c];
+          if (mode === "retour" || mode === "declare") { if ((st.depot[r.id] || 0) < q) throw new Error("le dépôt a changé, rechargez la page."); st.depot[r.id] -= q; }
+          if (mode === "depot") st.depot[r.id] = (st.depot[r.id] || 0) + q;
+          if (mode === "depot" || mode === "credit") st.q[emp] = (st.q[emp] || 0) - q;
+          if (mode === "retour") st.q[emp] = (st.q[emp] || 0) + q;
+          ecrireStock(tx, c, st);
+          if (mode !== "declare") tx.set(doc(db, "mouvements", id + "-" + c), { date, le: now, code: c, emplacement: emp, qte: mode === "retour" ? q : -q, type: { depot: "depot", retour: "retour_depot", credit: "vente" }[mode], revendeur: r.id, ref: mode === "credit" ? id : r.nom, note, par: MOI.nom });
+          if (mode === "depot" || mode === "retour") tx.set(doc(db, "mouvements", id + "-" + c + "-R"), { date, le: now, code: c, emplacement: "Dépôt " + r.nom, qte: mode === "depot" ? q : -q, type: mode === "depot" ? "depot" : "retour_depot", revendeur: r.id, ref: r.nom, note, par: MOI.nom, miroir: true });
+        });
+        if (!prix) return null;
+        const lignesV = L.map(l => ({ code: l.code, nom: P[l.code].nom, qte: l.qte, pu: l.pu, serie: null, garantie_mois: +P[l.code].garantie_mois || 0 })), tot = lignesV.reduce((s, l) => s + l.qte * l.pu, 0), p0 = Math.min(num(f.paye.value) || 0, tot);
+        const v = { num: id, date, le: now, vendeur: MOI.nom, vendeur_uid: MOI.uid, emplacement: mode === "declare" ? "Dépôt " + r.nom : emp, pays: CFG.pays[0], client: { nom: r.nom, tel: r.tel || "" }, lignes: lignesV, total: tot,
+          paiements: p0 > 0 ? [{ le: now, mode: f.mode.value, montant: p0, recu: p0, par: MOI.nom }] : [], paye: p0, reste: tot - p0, statut: tot - p0 > 0 ? "credit" : "payee", source: mode === "declare" ? "depot" : "revendeur", revendeur: r.id, ...(note ? { commentaire: note } : {}),
+          remise: lignesV.reduce((s, l) => s + Math.max(0, ((+P[l.code]?.prix_vente || 0) - l.pu) * l.qte), 0), validation: MOI.admin ? "validee" : "a_valider", ...(MOI.admin ? { validee_par: MOI.nom, validee_le: now } : {}) };
+        nv.ecrire(); tx.set(doc(db, "ventes", id), v); return v;
+      });
+      invalider("ventes"); fermer(); toast({ depot: "Appareils confiés.", retour: "Retour enregistré.", declare: "Vente " + v?.num + " enregistrée.", credit: "Vente " + v?.num + " enregistrée." }[mode]);
+      if (!MOI.admin && v) compterAttentes(); if (v) recu(v); afficher();
+    } catch (err) { toast("Échec : " + err.message, 1); $("bOkM").disabled = false; }
+  });
+}
+// un paiement du revendeur solde ses ventes, de la plus ancienne a la plus recente
+function payerRev(r, vs) {
+  const du = vs.reduce((s, v) => s + v.reste, 0);
+  const d = fenetre(`<h2>Paiement · ${esc(r.nom)}</h2><p class="muted" style="margin:0 0 14px">Reste à payer <b>${F(du)}</b> sur ${vs.length} vente(s). Le montant solde d'abord les plus anciennes.</p>
+    <form id="fPR"><div class="champs"><label>Montant<input name="m" inputmode="numeric" value="${du}" required></label><label>Mode<select name="mode">${CFG.modes.map(m => `<option>${esc(m)}</option>`).join("")}</select></label></div>
+    <p class="muted" id="prI"></p><div class="pied"><button type="button" class="ghost" data-fermer>Annuler</button><button class="vif">Encaisser</button></div></form>`);
+  const f = d.querySelector("#fPR"), rep = m => { const o = []; for (const v of vs) { if (m <= 0) break; const x = Math.min(m, v.reste); o.push([v, x]); m -= x; } return o; };
+  const maj = () => { const m = Math.min(num(f.m.value) || 0, du); $("prI").innerHTML = rep(m).map(([v, x]) => `${esc(v.num)} : ${F(x)}${x >= v.reste ? " (soldée)" : ""}`).join(" · "); };
+  f.m.oninput = maj; maj();
+  f.addEventListener("submit", async e => { e.preventDefault(); const m = Math.min(num(f.m.value) || 0, du); if (m <= 0) return toast("Montant invalide.", 1); const now = new Date().toISOString();
+    await runTransaction(db, async tx => { const R = rep(m), ss = await Promise.all(R.map(([v]) => tx.get(doc(db, "ventes", v.id))));
+      R.forEach(([v, x], i) => { const s = ss[i].data(), y = Math.min(x, s.reste), paye = (s.paye || 0) + y, reste = s.total - paye;
+        tx.update(ss[i].ref, { paiements: [...(s.paiements || []), { le: now, mode: f.mode.value, montant: y, par: MOI.nom }], paye, reste, statut: reste > 0 ? "credit" : "payee" }); }); });
+    invalider("ventes"); fermer(); toast(F(m) + " encaissés de " + r.nom + "."); afficher(); });
+}
+
 // =====================================================================  STOCK
 async function vStock() {
   const emps = CFG.emplacements, prods = tri(P).filter(p => p.en_vente !== false && (p.prix_vente > 0 || STK[p.code]));
   const mv = (await getDocs(query(collection(db, "mouvements"), orderBy("le", "desc"), limit(40)))).docs.map(d => d.data());
   const val = A() ? prods.reduce((s, p) => s + Math.max(0, stockDe(p.code)) * (revient(p.code) || 0), 0) : 0;
   const valV = prods.reduce((s, p) => s + Math.max(0, stockDe(p.code)) * (+p.prix_vente || 0), 0);
-  const nVide = prods.reduce((s, p) => s + Math.max(0, videDe(p.code)), 0), avecVide = prods.some(p => videDe(p.code) || cellsDe(p.code).n);
+  const nVide = prods.reduce((s, p) => s + Math.max(0, videDe(p.code)), 0), avecVide = prods.some(p => videDe(p.code) || cellsDe(p.code).n), avecDep = prods.some(p => depotDe(p.code));
   const detail = p => { const vs = varsDe(p.code), t = stockDe(p.code), reste = t - vs.reduce((s, [, n]) => s + n, 0);
     return vs.length ? `<div class="vars">${vs.map(([k, n]) => `<span>${esc(k)} <b>${n}</b></span>`).join("")}${reste > 0 ? `<span class="muted">non précisé <b>${reste}</b></span>` : ""}</div>` : ""; };
-  const TYPES_MV = { vente: "Vente", entree: "Entrée", atelier: "Atelier", transfert: "Transfert", inventaire: "Inventaire", annulation: "Annulation", production: "Production", garnissage: "Cellules posées" };
+  const TYPES_MV = { vente: "Vente", entree: "Entrée", atelier: "Atelier", transfert: "Transfert", inventaire: "Inventaire", annulation: "Annulation", production: "Production", garnissage: "Cellules posées", depot: "Dépôt revendeur", retour_depot: "Retour de dépôt" };
   V.innerHTML = entete("Stock des produits", "Produits finis par point de vente, et coques en attente de cellules. Les packs montés à l'atelier entrent ici automatiquement ; chaque vente les retire.",
     `<button class="ghost" id="bInv">${I("inventaire")} Inventaire</button><button class="ghost" id="bTr">${I("transfert")} Transfert</button>${nVide ? `<button class="ghost" id="bGarnir">${I("ok")} Poser les cellules</button>` : ""}<button class="vif" id="bEnt">${I("plus")} Entrée de stock</button>`) +
   `<div class="grille g4 kpis" style="margin-bottom:16px"><div class="card kpi"><div class="ic">${I("stock")}</div><div><span>Produits finis en stock</span><b>${nf(prods.reduce((s, p) => s + Math.max(0, stockDe(p.code)), 0))}</b></div></div>
@@ -1057,8 +1191,8 @@ async function vStock() {
     <div class="card kpi"><div class="ic bleu">${I("ventes")}</div><div><span>Valeur au prix de vente</span><b>${F(valV)}</b></div></div>
     ${A() ? `<div class="card kpi"><div class="ic or">${I("produits")}</div><div><span>Valeur au prix de revient</span><b>${F(val)}</b><span>Argent immobilisé</span></div></div>` : ""}</div>
   ${A() && avecVide ? `<div class="card" style="margin-bottom:16px" id="besoin"><div class="h">Besoin en cellules <small>estimatif</small></div><p class="charge">Calcul…</p></div>` : ""}
-  <div class="card" style="margin-bottom:16px"><div class="scroll"><table><thead><tr><th>Produit</th>${emps.map(e => `<th class="d">${esc(e)}</th>`).join("")}<th class="d">Total prêt à vendre</th>${avecVide ? `<th class="d">Sans cellules</th>` : ""}<th class="d">Seuil</th></tr></thead><tbody>
-    ${prods.map(p => { const t = stockDe(p.code), vd = videDe(p.code); return `<tr><td><b>${esc(p.nom)}</b><br><span class="muted">${esc(p.categorie || "")}</span>${detail(p)}</td>${emps.map(e => `<td class="d ${stockDe(p.code, e) < 0 ? "neg" : ""}">${stockDe(p.code, e) || "—"}${videDe(p.code, e) ? `<br><span class="muted" style="font-size:12px">+ ${videDe(p.code, e)} sans cell.</span>` : ""}</td>`).join("")}<td class="d"><b>${t}</b></td>${avecVide ? `<td class="d">${vd ? `<span class="puce or">${vd}</span>` : "—"}</td>` : ""}<td class="d">${p.seuil ? (t <= p.seuil ? `<span class="puce rouge">${p.seuil}</span>` : p.seuil) : "—"}</td></tr>`; }).join("") || `<tr><td class="muted">Aucun produit.</td></tr>`}
+  <div class="card" style="margin-bottom:16px"><div class="scroll"><table><thead><tr><th>Produit</th>${emps.map(e => `<th class="d">${esc(e)}</th>`).join("")}<th class="d">Total prêt à vendre</th>${avecDep ? `<th class="d">Chez les revendeurs</th>` : ""}${avecVide ? `<th class="d">Sans cellules</th>` : ""}<th class="d">Seuil</th></tr></thead><tbody>
+    ${prods.map(p => { const t = stockDe(p.code), vd = videDe(p.code); return `<tr><td><b>${esc(p.nom)}</b><br><span class="muted">${esc(p.categorie || "")}</span>${detail(p)}</td>${emps.map(e => `<td class="d ${stockDe(p.code, e) < 0 ? "neg" : ""}">${stockDe(p.code, e) || "—"}${videDe(p.code, e) ? `<br><span class="muted" style="font-size:12px">+ ${videDe(p.code, e)} sans cell.</span>` : ""}</td>`).join("")}<td class="d"><b>${t}</b></td>${avecDep ? `<td class="d">${depotDe(p.code) ? `<a href="#/revendeurs">${depotDe(p.code)}</a>` : "—"}</td>` : ""}${avecVide ? `<td class="d">${vd ? `<span class="puce or">${vd}</span>` : "—"}</td>` : ""}<td class="d">${p.seuil ? (t <= p.seuil ? `<span class="puce rouge">${p.seuil}</span>` : p.seuil) : "—"}</td></tr>`; }).join("") || `<tr><td class="muted">Aucun produit.</td></tr>`}
   </tbody></table></div><p class="muted" style="margin:12px 0 0">« Sans cellules » : coques ou boîtiers reçus, pas encore vendables. Un chiffre négatif veut dire que des ventes ont été faites avant l'entrée du stock : faites un inventaire pour corriger.</p></div>
   <div class="card"><div class="h">Derniers mouvements</div>${mv.length ? `<div class="scroll"><table><tbody>${mv.map(m => `<tr><td>${dateFr(m.date)}</td><td><b>${esc(P[m.code]?.nom || m.code)}</b>${m.var ? `<br><span class="muted">${esc(m.var)}</span>` : ""}</td><td>${esc(m.emplacement)}</td><td><span class="puce ${m.qte < 0 ? "or" : ""}">${esc(TYPES_MV[m.type] || m.type)}${m.etat === "vide" ? " · sans cellules" : ""}</span></td><td class="d"><b class="${m.qte < 0 ? "neg" : "pos"}">${m.qte > 0 ? "+" : ""}${m.qte}</b></td><td class="muted">${esc(m.ref || m.note || "")} · ${esc(m.par || "")}</td></tr>`).join("")}</tbody></table></div>` : '<p class="muted">Aucun mouvement.</p>'}</div>`;
   const optP = (l = prods, sel) => l.map(p => `<option value="${esc(p.code)}" ${p.code === sel ? "selected" : ""}>${esc(p.nom)}</option>`).join(""), optE = sel => emps.map(e => `<option ${e === sel ? "selected" : ""}>${esc(e)}</option>`).join("");
