@@ -1,8 +1,8 @@
 // GreenBridge - ATELIER : lots de cellules, tests, montage des packs, rapports mensuels, catalogue
 import { collection, doc, getDoc, getDocs, query, where, orderBy, limit, getCountFromServer } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
-import { setDoc, updateDoc, deleteDoc, runTransaction, writeBatch, demarrerJournal, pageVue } from "./journal.js?v=3";
+import { setDoc, updateDoc, deleteDoc, runTransaction, writeBatch, demarrerJournal, pageVue } from "./journal.js?v=4";
 import { signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-import { db, auth, serie, grade, pct, esc, nf, aujourdhui, MOIS, PRODUITS_DEFAUT, FORMATS_DEFAUT , connexion } from "./gb-commun.js?v=2";
+import { db, auth, serie, grade, pct, esc, nf, aujourdhui, MOIS, PRODUITS_DEFAUT, FORMATS_DEFAUT , connexion } from "./gb-commun.js?v=3";
 
 const XLSX_URL = "https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js";
 const CATEGORIES = ["Powerbank", "Powerbank Wi-Fi", "Powerbank ordinateur", "Batterie LiFePO4", "Lampe", "Autre"];

@@ -1,8 +1,8 @@
 // GreenBridge - page client (ouverte par le QR : /P/NUMERO -> /produit.html?id=NUMERO)
 import { doc, getDoc } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-import { db, auth, serie, moisTxt } from "./gb-commun.js?v=2";
-import { WHATSAPP, WHATSAPP_TXT } from "./firebase-config.js";
+import { db, auth, serie, moisTxt } from "./gb-commun.js?v=3";
+import { WHATSAPP, WHATSAPP_TXT } from "./firebase-config.js?v=3";
 
 const $ = id => document.getElementById(id);
 const params = new URLSearchParams(location.search);

@@ -2,7 +2,7 @@
 // Les fonctions d'ecriture Firestore sont enveloppees : chaque ecriture reussie est notee, puis regroupee
 // en une ligne de journal par action (1,5 s). Seul l'administrateur peut lire le journal (regles Firestore).
 import { doc, setDoc as _set, updateDoc as _upd, deleteDoc as _del, runTransaction as _tx, writeBatch as _wb } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
-import { db } from "./gb-commun.js?v=2";
+import { db } from "./gb-commun.js?v=3";
 
 let QUI = null, APP = "pro", PAGE = () => "", FILE = [], MIN = null, SESS = null, ABONNES = [];
 export const surEcriture = f => ABONNES.push(f);
