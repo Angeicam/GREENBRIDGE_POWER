@@ -1,8 +1,8 @@
 // GreenBridge - ATELIER : lots de cellules, tests, montage des packs, rapports mensuels, catalogue
 import { collection, doc, getDoc, getDocs, query, where, orderBy, limit, getCountFromServer } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
-import { setDoc, updateDoc, deleteDoc, runTransaction, writeBatch, demarrerJournal, pageVue } from "./journal.js?v=2";
+import { setDoc, updateDoc, deleteDoc, runTransaction, writeBatch, demarrerJournal, pageVue } from "./journal.js?v=3";
 import { signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-import { db, auth, serie, grade, pct, esc, nf, aujourdhui, MOIS, PRODUITS_DEFAUT, FORMATS_DEFAUT } from "./gb-commun.js";
+import { db, auth, serie, grade, pct, esc, nf, aujourdhui, MOIS, PRODUITS_DEFAUT, FORMATS_DEFAUT , connexion } from "./gb-commun.js?v=2";
 
 const XLSX_URL = "https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js";
 const CATEGORIES = ["Powerbank", "Powerbank Wi-Fi", "Powerbank ordinateur", "Batterie LiFePO4", "Lampe", "Autre"];
@@ -62,12 +62,7 @@ dlg.addEventListener("click", e => { if (e.target === dlg && !dlg.dataset.fixe) 
 const go = h => { if (location.hash === h) afficher(); else location.hash = h; };
 
 // ---------- connexion ----------
-$("fLogin").addEventListener("submit", async e => {
-  e.preventDefault(); $("bLogin").disabled = true; $("loginErr").textContent = "";
-  try { await signInWithEmailAndPassword(auth, $("em").value.trim(), $("mdp").value); }
-  catch (err) { $("loginErr").textContent = "E-mail ou mot de passe incorrect."; }
-  $("bLogin").disabled = false;
-});
+connexion();
 $("bSortir").innerHTML = I("sortir");
 for (const b of ["bSortir", "bSortir2"]) $(b).addEventListener("click", () => signOut(auth));
 

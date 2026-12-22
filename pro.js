@@ -1,8 +1,8 @@
 // GreenBridge PRO : caisse, ventes, credits, stock, produits et prix, depenses, apports, associes, rapports, reglages
 import { collection, doc, getDoc, getDocs, query, where, orderBy, limit, getCountFromServer } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
-import { setDoc, updateDoc, deleteDoc, runTransaction, writeBatch, demarrerJournal, pageVue, surEcriture } from "./journal.js?v=2";
+import { setDoc, updateDoc, deleteDoc, runTransaction, writeBatch, demarrerJournal, pageVue, surEcriture } from "./journal.js?v=3";
 import { signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-import { db, auth, serie, esc, nf, aujourdhui, MOIS } from "./gb-commun.js";
+import { db, auth, serie, esc, nf, aujourdhui, MOIS , connexion } from "./gb-commun.js?v=2";
 
 const XLSX_URL = "https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js";
 const CFG_DEFAUT = {
@@ -181,11 +181,7 @@ const puceStatut = s => { const [t, c] = STATUTS[s] || [s, "gris"]; return `<spa
 V.addEventListener("click", e => { const r = e.target.closest("[data-href]"); if (r && !e.target.closest("button,a,input,select")) go(r.dataset.href); });
 
 // ---------- connexion et roles ----------
-$("fLogin").addEventListener("submit", async e => {
-  e.preventDefault(); $("bLogin").disabled = true; $("loginErr").textContent = "";
-  try { await signInWithEmailAndPassword(auth, $("em").value.trim(), $("mdp").value); } catch (err) { $("loginErr").textContent = "E-mail ou mot de passe incorrect."; }
-  $("bLogin").disabled = false;
-});
+connexion();
 $("bSortir").innerHTML = I("sortir");
 for (const b of ["bSortir", "bSortir2"]) $(b).addEventListener("click", () => signOut(auth));
 for (const b of ["bConv", "bConv2"]) $(b)?.addEventListener("click", convertisseur);
