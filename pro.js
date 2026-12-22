@@ -178,6 +178,7 @@ const go = h => { if (location.hash === h) afficher(); else location.hash = h; }
 const entete = (t, s, a = "") => `<div class="entete"><div><h1>${t}</h1>${s ? `<p>${s}</p>` : ""}</div><div class="actions">${a}</div></div>`;
 const vide = (ic, t, s) => `<div class="vide">${I(ic)}<b>${t}</b>${s || ""}</div>`;
 const puceStatut = s => { const [t, c] = STATUTS[s] || [s, "gris"]; return `<span class="puce ${c}">${t}</span>`; };
+V.addEventListener("click", e => { const g = e.target.closest("[data-go]"); if (g) go(g.dataset.go); });
 V.addEventListener("click", e => { const r = e.target.closest("[data-href]"); if (r && !e.target.closest("button,a,input,select")) go(r.dataset.href); });
 
 // ---------- connexion et roles ----------
@@ -235,7 +236,7 @@ async function chargerBase() {
   if (A()) { const [ac, ob, co, en, no, mc] = await Promise.all([getDocs(collection(db, "achats")), getDoc(doc(db, "config", "objectifs")), getDocs(collection(db, "composants")), getDocs(collection(db, "envois")), getDocs(collection(db, "nomenclatures")), getDocs(collection(db, "mouvements_comp"))]);
     ACH = ac.docs.map(d => ({ id: d.id, ...d.data() })); OBJ = { ...OBJ, ...(ob.exists() ? ob.data() : {}) };
     COMP = {}; co.forEach(d => COMP[d.id] = { code: d.id, ...d.data() }); ENV = {}; en.forEach(d => ENV[d.id] = { id: d.id, ...d.data() });
-    NOM = {}; no.forEach(d => NOM[d.id] = d.data()); CONSO = mc.docs.map(d => d.data()); }
+    NOM = {}; no.forEach(d => NOM[d.id] = d.data()); CONSO = mc.docs.map(d => ({ id: d.id, ...d.data() })); }
 }
 async function compterAttentes() {
   if (MOI.admin) { try { VALID = (await getDocs(query(collection(db, "ventes"), where("validation", "==", "a_valider")))).docs.map(d => ({ id: d.id, ...d.data() })).filter(aValider); } catch (e) { VALID = []; } }
@@ -311,7 +312,7 @@ async function afficher() {
   window.scrollTo(0, 0);
 }
 // en lecture seule : on bloque l'enregistrement (formulaires et boutons d'action), on garde la navigation, les filtres et les exports
-const AUTORISE = "#bRap,#bPdfI,[data-mm],[data-lire],[data-o],[data-m],[data-pre],[data-pdf],[data-pdfs],[data-href],[data-fermer],[data-h],[data-c],#bX,#bPDF,#bTout,#bScan,#bFiche,.lien,.onglets button,.puces-filtre button,#bDemande,#bEnvoyerDemande";
+const AUTORISE = "[data-go],#bRap,#bPdfI,[data-mm],[data-lire],[data-o],[data-m],[data-pre],[data-pdf],[data-pdfs],[data-href],[data-fermer],[data-h],[data-c],#bX,#bPDF,#bTout,#bScan,#bFiche,.lien,.onglets button,.puces-filtre button,#bDemande,#bEnvoyerDemande";
 function bloquer(e) {
   if (!document.body.classList.contains("lecture")) return;
   if (e.type === "submit") { if (e.target.id === "fDem") return; e.preventDefault(); e.stopImmediatePropagation(); toast("Lecture seule : demandez le droit d'écrire à l'administrateur.", 1); return; }
@@ -1171,26 +1172,126 @@ function payerRev(r, vs) {
 }
 
 // =====================================================================  STOCK
-async function vStock() {
+// ---------- detail et correction des mouvements de stock
+const TYPES_MV = { vente: "Vente", entree: "Entrée", atelier: "Atelier", transfert: "Transfert", inventaire: "Inventaire", annulation: "Annulation", production: "Production", garnissage: "Cellules posées", depot: "Dépôt revendeur", retour_depot: "Retour de dépôt" };
+const MV_SUPPR = ["entree", "inventaire", "transfert", "garnissage", "production"];   // saisies manuelles : supprimables
+const MV_PAS = { vente: "Annulez la vente dans Ventes", annulation: "Ligne liée à une vente", atelier: "Ligne liée à un pack de l'atelier", depot: "Corrigez depuis Revendeurs", retour_depot: "Corrigez depuis Revendeurs" };
+let MV_LIM = 40, MVC_LIM = 25;
+const btnSuppr = (attr, id) => `<button class="ghost petit suppr" ${attr}="${esc(id)}" title="Supprimer cette ligne (erreur de saisie)" aria-label="Supprimer">${I("poubelle")}</button>`;
+const tableMv = (L, prod = true) => L.length ? `<div class="scroll"><table class="mvts"><thead><tr><th>Date</th>${prod ? "<th>Produit</th>" : "<th>Version</th>"}<th>Lieu</th><th>Type</th><th class="d">Qté</th><th>Détail</th>${MOI.admin ? "<th></th>" : ""}</tr></thead><tbody>${L.map(m => `<tr><td style="white-space:nowrap">${dateFr(m.date)}${m.le ? `<br><span class="muted" style="font-size:12px">${new Date(m.le).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}</span>` : ""}</td>
+  ${prod ? `<td><a href="javascript:void 0" data-det="${esc(m.code)}"><b>${esc(P[m.code]?.nom || m.code)}</b></a>${m.var ? `<br><span class="muted">${esc(m.var)}</span>` : ""}</td>` : `<td>${m.var ? esc(m.var) : '<span class="muted">—</span>'}</td>`}
+  <td>${esc(m.emplacement || "")}</td><td><span class="puce ${m.qte < 0 ? "or" : ""}">${esc(TYPES_MV[m.type] || m.type)}${m.etat === "vide" ? " · sans cellules" : ""}</span></td><td class="d"><b class="${m.qte < 0 ? "neg" : "pos"}">${m.qte > 0 ? "+" : ""}${m.qte}</b></td><td class="muted">${[...new Set([m.ref, m.note, m.par].filter(Boolean))].map(esc).join(" · ")}</td>
+  ${MOI.admin ? `<td class="d">${MV_SUPPR.includes(m.type) && m.id ? btnSuppr("data-delmv", m.id) : `<span class="muted" title="${esc(MV_PAS[m.type] || "")}" style="font-size:12px">${MV_PAS[m.type] ? "lié" : ""}</span>`}</td>` : ""}</tr>`).join("")}</tbody></table></div>` : '<p class="muted">Aucun mouvement.</p>';
+const brancherMv = (zone, L, apres) => {
+  zone.querySelectorAll("[data-delmv]").forEach(b => b.onclick = async e => { e.preventDefault(); e.stopPropagation(); const m = L.find(x => x.id === b.dataset.delmv); if (m && await supprimerMv(m)) apres(); });
+  zone.querySelectorAll("a[data-det]").forEach(a => a.onclick = e => { e.preventDefault(); e.stopPropagation(); detailProduit(a.dataset.det); });
+};
+// supprime une ligne saisie par erreur et remet le stock comme avant
+async function supprimerMv(m) {
+  const nom = P[m.code]?.nom || m.code, L = [m];
+  if (m.type === "transfert" && /[ab]$/.test(m.id)) { try { const o = await getDoc(doc(db, "mouvements", m.id.slice(0, -1) + (m.id.endsWith("a") ? "b" : "a"))); if (o.exists()) L.push({ id: o.id, ...o.data() }); } catch (e) {} }
+  const ref = m.ref || m.id, comps = ["garnissage", "production"].includes(m.type) ? CONSO.filter(c => c.id && c.ref === ref && c.type === m.type) : [];
+  const eff = L.map(x => x.type === "garnissage" ? `${x.emplacement} : ${x.qte} prêt(s) à vendre redeviennent ${x.qte} coque(s) sans cellules`
+    : `${x.emplacement} : ${x.etat === "vide" ? "sans cellules" : "prêts à vendre"}${x.var ? " (" + x.var + ")" : ""} ${x.qte > 0 ? "−" : "+"}${Math.abs(x.qte)}`);
+  if (comps.length) eff.push("Composants remis en stock : " + comps.map(c => `${COMP[c.code]?.nom || c.code} +${nf(-c.qte)}`).join(", "));
+  if (!confirm(`Supprimer cette ligne ?\n\n${nom} · ${TYPES_MV[m.type] || m.type} du ${dateFr(m.date)} (${m.qte > 0 ? "+" : ""}${m.qte})${L.length > 1 ? "\nLes deux côtés du transfert seront supprimés." : ""}\n\nLe stock sera corrigé :\n• ${eff.join("\n• ")}\n\nLa suppression est notée dans le journal d'activité.`)) return false;
+  try {
+    await runTransaction(db, async tx => {
+      const s = await tx.get(doc(db, "stocks", m.code)), st = etatStock(s);
+      for (const x of L) { const e = x.emplacement, ch = x.etat === "vide" ? "vide" : "q";
+        st[ch][e] = (st[ch][e] || 0) - x.qte; if (x.type === "garnissage") st.vide[e] = (st.vide[e] || 0) + x.qte;
+        if (x.var && st.v[x.var]) st.v[x.var][e] = Math.max(0, (st.v[x.var][e] || 0) - x.qte);
+        tx.delete(doc(db, "mouvements", x.id)); }
+      comps.forEach(c => tx.delete(doc(db, "mouvements_comp", c.id)));
+      ecrireStock(tx, m.code, st);
+    });
+    CONSO = CONSO.filter(c => !comps.includes(c)); toast("Ligne supprimée, stock corrigé."); return true;
+  } catch (err) { toast("Échec : " + err.message, 1); return false; }
+}
+// fiche detaillee d'un produit : par point de vente, versions, revendeurs, tout l'historique
+async function detailProduit(code, filtre = "") {
+  const p = P[code] || { nom: code }, emps = [...new Set([...CFG.emplacements, ...Object.keys(STK[code]?.q || {}), ...Object.keys(STK[code]?.vide || {})])].filter(e => CFG.emplacements.includes(e) || stockDe(code, e) || videDe(code, e));
+  const d = fenetre(`<h2>${esc(p.nom)}</h2><p class="charge">Chargement de l'historique…</p>`, false, true);
+  if (!REV && depotDe(code)) { try { await chargerRev(); } catch (e) {} }
+  let L = []; try { L = (await getDocs(query(collection(db, "mouvements"), where("code", "==", code)))).docs.map(x => ({ id: x.id, ...x.data() })).sort((a, b) => (b.le || b.date || "").localeCompare(a.le || a.date || "")); } catch (e) { L = null; }
+  const vs = varsDe(code), cs = cellsDe(code), dep = Object.entries(STK[code]?.depot || {}).filter(([, n]) => n);
+  const som = t => (L || []).filter(m => t.includes(m.type)).reduce((s, m) => s + m.qte, 0);
+  const types = [...new Set((L || []).map(m => m.type))], Lf = (L || []).filter(m => !filtre || m.type === filtre);
+  d.innerHTML = `<h2 style="margin-bottom:4px">${esc(p.nom)}</h2><p class="muted" style="margin:0 0 14px">${esc(p.categorie || "")}${cs.n ? ` · ${cs.n} cellule${cs.n > 1 ? "s" : ""} par pièce` : ""}${p.seuil ? ` · seuil d'alerte ${p.seuil}` : ""}</p>
+    <div class="grille g4 kpis" style="margin-bottom:14px"><div class="card kpi"><div><span>Prêts à vendre</span><b>${stockDe(code)}</b></div></div><div class="card kpi"><div><span>Sans cellules</span><b>${videDe(code)}</b></div></div><div class="card kpi"><div><span>Chez les revendeurs</span><b>${depotDe(code)}</b></div></div>${A() && revient(code) ? `<div class="card kpi"><div><span>Valeur (revient)</span><b>${F(Math.max(0, stockDe(code)) * revient(code))}</b></div></div>` : ""}</div>
+    <div class="card" style="margin-bottom:14px"><div class="h">Par point de vente</div><div class="scroll"><table><thead><tr><th>Point de vente</th><th class="d">Prêts à vendre</th><th>Dont versions</th><th class="d">Sans cellules</th></tr></thead><tbody>
+      ${emps.map(e => { const ve = varsDe(code, e), re = stockDe(code, e) - ve.reduce((s, [, n]) => s + n, 0); return `<tr><td><b>${esc(e)}</b></td><td class="d ${stockDe(code, e) < 0 ? "neg" : ""}"><b>${stockDe(code, e)}</b></td><td>${ve.length ? `<div class="vars" style="margin:0">${ve.map(([k, n]) => `<span>${esc(k)} <b>${n}</b></span>`).join("")}${re > 0 ? `<span class="muted">non précisé <b>${re}</b></span>` : ""}</div>` : '<span class="muted">—</span>'}</td><td class="d">${videDe(code, e) || "—"}</td></tr>`; }).join("")}
+      <tr class="totaux"><td>Total</td><td class="d">${stockDe(code)}</td><td>${vs.length ? vs.map(([k, n]) => `${esc(k)} ${n}`).join(" · ") : ""}</td><td class="d">${videDe(code) || "—"}</td></tr></tbody></table></div></div>
+    ${dep.length ? `<div class="card" style="margin-bottom:14px"><div class="h">Chez les revendeurs</div><table><tbody>${dep.map(([id, n]) => `<tr><td><a href="#/revendeur/${esc(id)}" data-fermer>${esc(REV?.[id]?.nom || id)}</a></td><td class="d"><b>${n}</b></td></tr>`).join("")}</tbody></table></div>` : ""}
+    <div class="card"><div class="h">Historique complet <small>${L ? L.length + " ligne" + (L.length > 1 ? "s" : "") : ""}</small></div>
+      ${L === null ? '<p class="neg">Historique illisible (droits).</p>' : `<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px"><select id="fDT" style="max-width:240px"><option value="">Tous les types</option>${types.map(t => `<option value="${esc(t)}" ${t === filtre ? "selected" : ""}>${esc(TYPES_MV[t] || t)}</option>`).join("")}</select>
+        <span class="muted">Entrées ${som(["entree", "production", "atelier", "garnissage"]) > 0 ? "+" : ""}${som(["entree", "production", "atelier", "garnissage"])} · Ventes ${som(["vente", "annulation"])} · Inventaires ${som(["inventaire"]) > 0 ? "+" : ""}${som(["inventaire"])}</span></div>${tableMv(Lf, false)}`}
+      ${MOI.admin ? `<p class="muted" style="margin:10px 0 0">${I("poubelle")} supprime une ligne saisie par erreur (entrée, transfert, inventaire, cellules posées, production) et remet le stock comme avant. Les ventes s'annulent depuis Ventes.</p>` : ""}</div>
+    <div class="pied"><button type="button" class="ghost" data-fermer>Fermer</button></div>`;
+  if ($("fDT")) $("fDT").onchange = () => detailProduit(code, $("fDT").value);
+  brancherMv(d, Lf, async () => { await afficher(); detailProduit(code, filtre); });
+}
+// ---------- composants : detail et correction
+const LIB_MVC = { entree: "Entrée", sortie: "Sortie", inventaire: "Inventaire", production: "Production", atelier: "Atelier (pack)", garnissage: "Cellules posées", achat: "Achat reçu", route: "Achat en route" };
+const MVC_SUPPR = ["entree", "sortie", "inventaire"];
+const tableMvc = (L, comp = true) => L.length ? `<div class="scroll"><table class="mvts"><thead><tr><th>Date</th>${comp ? "<th>Composant</th>" : ""}<th>Type</th><th class="d">Qté</th><th>Détail</th>${MOI.admin ? "<th></th>" : ""}</tr></thead><tbody>${L.map(m => `<tr><td style="white-space:nowrap">${dateFr(m.date)}</td>${comp ? `<td><a href="javascript:void 0" data-detk="${esc(m.code)}"><b>${esc(COMP[m.code]?.nom || m.code)}</b></a>${m.motif ? `<br><span class="muted">${esc(m.motif)}</span>` : ""}</td>` : ""}
+  <td><span class="puce ${m.qte < 0 ? "or" : ""} ${m.type === "route" ? "bleu" : ""}">${esc(LIB_MVC[m.type] || m.type)}</span>${!comp && m.motif ? `<br><span class="muted">${esc(m.motif)}</span>` : ""}</td><td class="d"><b class="${m.type === "route" ? "" : m.qte < 0 ? "neg" : "pos"}">${m.qte > 0 ? "+" : ""}${nf(m.qte, m.qte % 1 ? 2 : 0)}</b></td>
+  <td class="muted">${esc(m.note || (m.produit ? P[m.produit]?.nom || m.produit : "") || m.ref || "")}${m.par ? " · " + esc(m.par) : ""}</td>${MOI.admin ? `<td class="d">${MVC_SUPPR.includes(m.type) && m.id ? btnSuppr("data-delk", m.id) : ""}</td>` : ""}</tr>`).join("")}</tbody></table></div>` : '<p class="muted">Aucun mouvement.</p>';
+const brancherMvc = (zone, apres) => {
+  zone.querySelectorAll("[data-delk]").forEach(b => b.onclick = async e => { e.preventDefault(); e.stopPropagation(); const m = CONSO.find(x => x.id === b.dataset.delk); if (m && await supprimerMvComp(m)) apres(); });
+  zone.querySelectorAll("[data-detk]").forEach(a => a.onclick = e => { e.preventDefault(); e.stopPropagation(); detailComp(a.dataset.detk); });
+};
+async function supprimerMvComp(m) {
+  const x = COMP[m.code] || { nom: m.code }, s = stockComp(m.code).stock;
+  const prixLie = m.type === "entree" && (x.prix_hist || []).some(h => h.le === m.le && h.note === "entrée de stock");
+  if (!confirm(`Supprimer cette ligne ?\n\n${x.nom} · ${LIB_MVC[m.type] || m.type} du ${dateFr(m.date)} (${m.qte > 0 ? "+" : ""}${nf(m.qte, m.qte % 1 ? 2 : 0)})\n\nStock : ${nf(s)} → ${nf(s - m.qte)}${prixLie ? "\nLe prix saisi avec cette entrée est retiré aussi." : ""}\n\nLa suppression est notée dans le journal d'activité.`)) return false;
+  try {
+    const b = writeBatch(db); b.delete(doc(db, "mouvements_comp", m.id)); let h = null;
+    if (prixLie) { h = x.prix_hist.filter(p => !(p.le === m.le && p.note === "entrée de stock")); b.update(doc(db, "composants", m.code), { prix_hist: h }); }
+    await b.commit(); CONSO = CONSO.filter(c => c !== m); if (h) COMP[m.code].prix_hist = h;
+    toast("Ligne supprimée, stock corrigé."); return true;
+  } catch (err) { toast("Échec : " + err.message, 1); return false; }
+}
+function detailComp(code, filtre = "") {
+  const x = COMP[code]; if (!x) return;
+  const st = stockComp(code), mv = CONSO.filter(m => m.code === code);
+  const achats = ACH.filter(a => a.code === code && typeA(a) === "composant" && a.qte > 0 && a.source !== "import").map(a => ({ date: a.date, le: a.date, code, qte: a.qte, type: !a.envoi || ENV[a.envoi]?.statut === "arrive" ? "achat" : "route", note: [a.fournisseur || a.site, ENV[a.envoi]?.ref].filter(Boolean).join(" · ") }));
+  const tout = [...mv, ...achats].sort((a, b) => (b.le || b.date || "").localeCompare(a.le || a.date || "")), types = [...new Set(tout.map(m => m.type))], Lf = tout.filter(m => !filtre || m.type === filtre);
+  const som = t => tout.filter(m => m.type === t).reduce((s, m) => s + m.qte, 0), pr = prixArticle("composant", code)?.f || 0, alerte = +x.seuil && st.stock <= +x.seuil;
+  const d = fenetre(`<h2 style="margin-bottom:4px">${esc(x.nom)}</h2><p class="muted" style="margin:0 0 14px"><span style="font-family:ui-monospace,monospace">${esc(x.code)}</span> · ${esc(x.categorie || "Autre")} · ${esc(x.unite || "pièce")}</p>
+    <div class="grille g4 kpis" style="margin-bottom:14px"><div class="card kpi"><div><span>En stock</span><b class="${st.stock < 0 || alerte ? "neg" : ""}">${nf(st.stock)}</b>${alerte ? '<span class="neg">à commander</span>' : ""}</div></div><div class="card kpi"><div><span>En route</span><b>${nf(st.enRoute)}</b></div></div><div class="card kpi"><div><span>Seuil d'alerte</span><b>${+x.seuil ? nf(x.seuil) : "—"}</b></div></div><div class="card kpi"><div><span>Prix retenu</span><b>${pr ? F(pr) : "—"}</b>${pr ? `<span>valeur ${F(Math.max(0, st.stock) * pr)}</span>` : ""}</div></div></div>
+    <div class="card" style="margin-bottom:14px"><div class="h">D'où vient le stock</div><table><tbody>
+      ${[["achat", "Achats reçus (Achats)"], ["entree", "Entrées manuelles"], ["sortie", "Sorties (consommé, cassé, perdu…)"], ["production", "Utilisé en production"], ["atelier", "Utilisé dans les packs de l'atelier"], ["garnissage", "Cellules posées dans les coques"], ["inventaire", "Écarts d'inventaire"]].filter(([t]) => tout.some(m => m.type === t)).map(([t, l]) => `<tr><td>${l}</td><td class="d"><b class="${som(t) < 0 ? "neg" : "pos"}">${som(t) > 0 ? "+" : ""}${nf(som(t), som(t) % 1 ? 2 : 0)}</b></td></tr>`).join("")}
+      <tr class="totaux"><td>Stock actuel</td><td class="d">${nf(st.stock)}</td></tr></tbody></table></div>
+    <div class="card"><div class="h">Historique complet <small>${tout.length} ligne${tout.length > 1 ? "s" : ""}</small></div>
+      <div style="margin-bottom:10px"><select id="fDK" style="max-width:240px"><option value="">Tous les types</option>${types.map(t => `<option value="${esc(t)}" ${t === filtre ? "selected" : ""}>${esc(LIB_MVC[t] || t)}</option>`).join("")}</select></div>${tableMvc(Lf, false)}
+      <p class="muted" style="margin:10px 0 0">Les achats se corrigent dans Achats.${MOI.admin ? ` ${I("poubelle")} supprime une entrée, une sortie ou un inventaire saisi par erreur. Production, packs et cellules posées se corrigent depuis le produit.` : ""}</p></div>
+    <div class="pied"><button type="button" class="ghost" id="bFicheK">Modifier la fiche</button><button type="button" class="ghost" id="bSortK3">− Sortie</button><button type="button" class="vif" id="bEntK3">+ Entrée</button></div>`, false, true);
+  $("fDK").onchange = () => detailComp(code, $("fDK").value);
+  $("bFicheK").onclick = () => formComposant(x); $("bEntK3").onclick = () => mouvementComp("entree", code); $("bSortK3").onclick = () => mouvementComp("sortie", code);
+  brancherMvc(d, () => { afficher(); detailComp(code, filtre); });
+}
+async function vStock(arg) {
+  if (arg === "composants" && A()) return vStockComp();
   const emps = CFG.emplacements, prods = tri(P).filter(p => p.en_vente !== false && (p.prix_vente > 0 || STK[p.code]));
-  const mv = (await getDocs(query(collection(db, "mouvements"), orderBy("le", "desc"), limit(40)))).docs.map(d => d.data());
+  const mv = (await getDocs(query(collection(db, "mouvements"), orderBy("le", "desc"), limit(MV_LIM)))).docs.map(d => ({ id: d.id, ...d.data() }));
   const val = A() ? prods.reduce((s, p) => s + Math.max(0, stockDe(p.code)) * (revient(p.code) || 0), 0) : 0;
   const valV = prods.reduce((s, p) => s + Math.max(0, stockDe(p.code)) * (+p.prix_vente || 0), 0);
   const nVide = prods.reduce((s, p) => s + Math.max(0, videDe(p.code)), 0), avecVide = prods.some(p => videDe(p.code) || cellsDe(p.code).n), avecDep = prods.some(p => depotDe(p.code));
   const detail = p => { const vs = varsDe(p.code), t = stockDe(p.code), reste = t - vs.reduce((s, [, n]) => s + n, 0);
     return vs.length ? `<div class="vars">${vs.map(([k, n]) => `<span>${esc(k)} <b>${n}</b></span>`).join("")}${reste > 0 ? `<span class="muted">non précisé <b>${reste}</b></span>` : ""}</div>` : ""; };
-  const TYPES_MV = { vente: "Vente", entree: "Entrée", atelier: "Atelier", transfert: "Transfert", inventaire: "Inventaire", annulation: "Annulation", production: "Production", garnissage: "Cellules posées", depot: "Dépôt revendeur", retour_depot: "Retour de dépôt" };
-  V.innerHTML = entete("Stock des produits", "Produits finis par point de vente, et coques en attente de cellules. Les packs montés à l'atelier entrent ici automatiquement ; chaque vente les retire.",
-    `<button class="ghost" id="bInv">${I("inventaire")} Inventaire</button><button class="ghost" id="bTr">${I("transfert")} Transfert</button>${nVide ? `<button class="ghost" id="bGarnir">${I("ok")} Poser les cellules</button>` : ""}<button class="vif" id="bEnt">${I("plus")} Entrée de stock</button>`) +
+  V.innerHTML = entete("Stock", "Produits finis par point de vente, et coques en attente de cellules. Les packs montés à l'atelier entrent ici automatiquement ; chaque vente les retire.",
+    `<button class="ghost" id="bInv">${I("inventaire")} Inventaire</button><button class="ghost" id="bTr">${I("transfert")} Transfert</button>${nVide ? `<button class="ghost" id="bGarnir">${I("ok")} Poser les cellules</button>` : ""}<button class="vif" id="bEnt">${I("plus")} Entrée de stock</button>`) + ongletsStock("produits") +
   `<div class="grille g4 kpis" style="margin-bottom:16px"><div class="card kpi"><div class="ic">${I("stock")}</div><div><span>Produits finis en stock</span><b>${nf(prods.reduce((s, p) => s + Math.max(0, stockDe(p.code)), 0))}</b></div></div>
     <div class="card kpi"><div class="ic or">${I("produits")}</div><div><span>Coques sans cellules</span><b>${nf(nVide)}</b><span>À compléter avant la vente</span></div></div>
     <div class="card kpi"><div class="ic bleu">${I("ventes")}</div><div><span>Valeur au prix de vente</span><b>${F(valV)}</b></div></div>
     ${A() ? `<div class="card kpi"><div class="ic or">${I("produits")}</div><div><span>Valeur au prix de revient</span><b>${F(val)}</b><span>Argent immobilisé</span></div></div>` : ""}</div>
   ${A() && avecVide ? `<div class="card" style="margin-bottom:16px" id="besoin"><div class="h">Besoin en cellules <small>estimatif</small></div><p class="charge">Calcul…</p></div>` : ""}
   <div class="card" style="margin-bottom:16px"><div class="scroll"><table><thead><tr><th>Produit</th>${emps.map(e => `<th class="d">${esc(e)}</th>`).join("")}<th class="d">Total prêt à vendre</th>${avecDep ? `<th class="d">Chez les revendeurs</th>` : ""}${avecVide ? `<th class="d">Sans cellules</th>` : ""}<th class="d">Seuil</th></tr></thead><tbody>
-    ${prods.map(p => { const t = stockDe(p.code), vd = videDe(p.code); return `<tr><td><b>${esc(p.nom)}</b><br><span class="muted">${esc(p.categorie || "")}</span>${detail(p)}</td>${emps.map(e => `<td class="d ${stockDe(p.code, e) < 0 ? "neg" : ""}">${stockDe(p.code, e) || "—"}${videDe(p.code, e) ? `<br><span class="muted" style="font-size:12px">+ ${videDe(p.code, e)} sans cell.</span>` : ""}</td>`).join("")}<td class="d"><b>${t}</b></td>${avecDep ? `<td class="d">${depotDe(p.code) ? `<a href="#/revendeurs">${depotDe(p.code)}</a>` : "—"}</td>` : ""}${avecVide ? `<td class="d">${vd ? `<span class="puce or">${vd}</span>` : "—"}</td>` : ""}<td class="d">${p.seuil ? (t <= p.seuil ? `<span class="puce rouge">${p.seuil}</span>` : p.seuil) : "—"}</td></tr>`; }).join("") || `<tr><td class="muted">Aucun produit.</td></tr>`}
+    ${prods.map(p => { const t = stockDe(p.code), vd = videDe(p.code); return `<tr class="clic" data-det="${esc(p.code)}" title="Voir le détail"><td><b>${esc(p.nom)}</b> <span class="muted det">Détail ›</span><br><span class="muted">${esc(p.categorie || "")}</span>${detail(p)}</td>${emps.map(e => `<td class="d ${stockDe(p.code, e) < 0 ? "neg" : ""}">${stockDe(p.code, e) || "—"}${videDe(p.code, e) ? `<br><span class="muted" style="font-size:12px">+ ${videDe(p.code, e)} sans cell.</span>` : ""}</td>`).join("")}<td class="d"><b>${t}</b></td>${avecDep ? `<td class="d">${depotDe(p.code) ? `<a href="#/revendeurs">${depotDe(p.code)}</a>` : "—"}</td>` : ""}${avecVide ? `<td class="d">${vd ? `<span class="puce or">${vd}</span>` : "—"}</td>` : ""}<td class="d">${p.seuil ? (t <= p.seuil ? `<span class="puce rouge">${p.seuil}</span>` : p.seuil) : "—"}</td></tr>`; }).join("") || `<tr><td class="muted">Aucun produit.</td></tr>`}
   </tbody></table></div><p class="muted" style="margin:12px 0 0">« Sans cellules » : coques ou boîtiers reçus, pas encore vendables. Un chiffre négatif veut dire que des ventes ont été faites avant l'entrée du stock : faites un inventaire pour corriger.</p></div>
-  <div class="card"><div class="h">Derniers mouvements</div>${mv.length ? `<div class="scroll"><table><tbody>${mv.map(m => `<tr><td>${dateFr(m.date)}</td><td><b>${esc(P[m.code]?.nom || m.code)}</b>${m.var ? `<br><span class="muted">${esc(m.var)}</span>` : ""}</td><td>${esc(m.emplacement)}</td><td><span class="puce ${m.qte < 0 ? "or" : ""}">${esc(TYPES_MV[m.type] || m.type)}${m.etat === "vide" ? " · sans cellules" : ""}</span></td><td class="d"><b class="${m.qte < 0 ? "neg" : "pos"}">${m.qte > 0 ? "+" : ""}${m.qte}</b></td><td class="muted">${esc(m.ref || m.note || "")} · ${esc(m.par || "")}</td></tr>`).join("")}</tbody></table></div>` : '<p class="muted">Aucun mouvement.</p>'}</div>`;
+  <div class="card" id="cMv"><div class="h">Mouvements <small>${mv.length} dernières lignes</small></div><div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px"><select id="fMvP" style="max-width:260px"><option value="">Tous les produits</option>${[...new Set(mv.map(m => m.code))].map(c => `<option value="${esc(c)}">${esc(P[c]?.nom || c)}</option>`).join("")}</select><select id="fMvT" style="max-width:220px"><option value="">Tous les types</option>${[...new Set(mv.map(m => m.type))].map(t => `<option value="${esc(t)}">${esc(TYPES_MV[t] || t)}</option>`).join("")}</select></div>
+    <div id="lMv"></div>${mv.length >= MV_LIM ? `<p style="margin:12px 0 0"><button class="ghost petit" id="bPlusMv">Afficher plus de lignes</button></p>` : ""}<p class="muted" style="margin:10px 0 0">Cliquez sur un produit pour voir tout son historique et le détail par point de vente.${MOI.admin ? ` ${I("poubelle")} supprime une ligne saisie par erreur et corrige le stock.` : ""}</p></div>`;
   const optP = (l = prods, sel) => l.map(p => `<option value="${esc(p.code)}" ${p.code === sel ? "selected" : ""}>${esc(p.nom)}</option>`).join(""), optE = sel => emps.map(e => `<option ${e === sel ? "selected" : ""}>${esc(e)}</option>`).join("");
   const champsOpt = code => { const p = P[code] || {}; return (p.puissances?.length ? `<label>Puissance<select name="pu"><option value="">— non précisée</option>${p.puissances.map(x => `<option>${esc(x)}</option>`).join("")}</select></label>` : "") +
     (p.coloris?.length ? `<label>Coloris<select name="co"><option value="">— non précisé</option>${p.coloris.map(x => `<option>${esc(x)}</option>`).join("")}</select></label>` : ""); };
@@ -1256,7 +1357,7 @@ async function vStock() {
           if ((st.vide[fd.emp] || 0) < q) throw new Error("le nombre de coques a changé, rechargez la page.");
           st.vide[fd.emp] -= q; st.q[fd.emp] = (st.q[fd.emp] || 0) + q; ajVar(st, vr, fd.emp, q); ecrireStock(tx, fd.code, st);
           tx.set(doc(db, "mouvements", id), { date: aujourdhui(), le: now, code: fd.code, emplacement: fd.emp, qte: q, type: "garnissage", ref: id, par: MOI.nom, ...(vr ? { var: vr } : {}) });
-          if (fd.comp && cpu) { const m = { date: aujourdhui(), le: now, code: fd.comp, qte: -q * cpu, type: "garnissage", produit: fd.code, ref: id, par: MOI.nom }; tx.set(doc(db, "mouvements_comp", id), m); CONSO.push(m); }
+          if (fd.comp && cpu) { const m = { date: aujourdhui(), le: now, code: fd.comp, qte: -q * cpu, type: "garnissage", produit: fd.code, ref: id, par: MOI.nom }; tx.set(doc(db, "mouvements_comp", id), m); CONSO.push({ id, ...m }); }
         });
         fermer(); toast(`${q} × ${P[fd.code].nom} prêt(s) à vendre.`); afficher();
       } catch (err) { toast("Échec : " + err.message, 1); }
@@ -1265,8 +1366,69 @@ async function vStock() {
   $("bEnt").onclick = () => formStock("entree"); $("bTr").onclick = () => formStock("transfert"); $("bInv").onclick = () => formStock("inventaire");
   if ($("bGarnir")) $("bGarnir").onclick = garnir;
   if ($("besoin")) besoinCellules(prods);
+  V.querySelectorAll("tr[data-det]").forEach(r => r.onclick = () => detailProduit(r.dataset.det));
+  const rendMv = () => { const fp = $("fMvP").value, ft = $("fMvT").value, L = mv.filter(m => (!fp || m.code === fp) && (!ft || m.type === ft)); $("lMv").innerHTML = tableMv(L); brancherMv($("lMv"), L, afficher); };
+  $("fMvP").onchange = rendMv; $("fMvT").onchange = rendMv; rendMv();
+  if ($("bPlusMv")) $("bPlusMv").onclick = () => { MV_LIM += 150; afficher(); };
 }
 // besoin en cellules : coques en stock x cellules par piece, et objectif du mois, face aux cellules disponibles
+// onglets du stock : produits finis / composants et consommables (associes)
+const ongletsStock = k => A() ? `<div class="onglets">${[["produits", "Produits finis", "#/stock"], ["composants", "Composants et consommables", "#/stock/composants"]].map(([c, t, h]) => `<button data-go="${h}" class="${c === k ? "on" : ""}">${t}</button>`).join("")}</div>` : "";
+const MOTIFS_SORTIE = ["Consommé en production / réparation", "Défectueux ou cassé", "Perdu", "Donné / échantillon", "Autre"];
+async function vStockComp() {
+  const cats = CATS_COMP.filter(c => Object.values(COMP).some(x => (x.categorie || "Autre") === c));
+  const bas = Object.values(COMP).filter(x => +x.seuil && stockComp(x.code).stock <= +x.seuil);
+  const valeur = Object.values(COMP).reduce((s, x) => s + Math.max(0, stockComp(x.code).stock) * (prixArticle("composant", x.code)?.f || 0), 0);
+  const tousK = CONSO.filter(m => m.le).sort((a, b) => b.le.localeCompare(a.le)), recents = tousK.slice(0, MVC_LIM);
+  V.innerHTML = entete("Stock", "Cartes électroniques, cellules, boîtiers, filament et autres consommables. Entrez ce que vous recevez, sortez ce que vous utilisez ou jetez, et faites un inventaire de temps en temps.",
+    `<button class="ghost" id="bNK2">${I("plus")} Nouveau composant</button><button class="ghost" id="bInvK2">${I("inventaire")} Inventaire</button><button class="ghost" id="bSortK">${I("transfert")} Sortie</button><button class="vif" id="bEntK">${I("plus")} Entrée de composants</button>`) + ongletsStock("composants") +
+  `<div class="grille g4 kpis" style="margin-bottom:16px"><div class="card kpi"><div class="ic">${I("stock")}</div><div><span>Références suivies</span><b>${Object.keys(COMP).length}</b></div></div>
+    <div class="card kpi"><div class="ic rouge">${I("alerte")}</div><div><span>Sous le seuil d'alerte</span><b class="${bas.length ? "neg" : ""}">${bas.length}</b><span>${bas.length ? esc(bas.slice(0, 3).map(x => x.nom).join(", ")) + (bas.length > 3 ? "…" : "") : "rien à commander"}</span></div></div>
+    <div class="card kpi"><div class="ic or">${I("produits")}</div><div><span>Valeur des composants</span><b>${F(valeur)}</b><span>au prix retenu</span></div></div></div>
+  ${cats.map(cat => { const L = Object.values(COMP).filter(x => (x.categorie || "Autre") === cat).sort((a, b) => a.nom.localeCompare(b.nom));
+    return `<div class="card" style="margin-bottom:16px"><div class="h">${esc(cat)} <small>${L.length} référence${L.length > 1 ? "s" : ""}</small></div><div class="scroll"><table><thead><tr><th>Composant</th><th class="d">En stock</th><th class="d">En route</th><th class="d">Seuil</th><th></th></tr></thead><tbody>
+    ${L.map(x => { const st = stockComp(x.code), alerte = +x.seuil && st.stock <= +x.seuil; return `<tr class="clic" data-dk="${esc(x.code)}" title="Voir le détail"><td><b>${esc(x.nom)}</b> <span class="muted det">Détail ›</span><br><span class="muted" style="font-family:ui-monospace,monospace">${esc(x.code)}</span> <span class="muted">· ${esc(x.unite || "pièce")}</span></td><td class="d"><b class="${st.stock < 0 || alerte ? "neg" : ""}">${nf(st.stock)}</b>${alerte ? ' <span class="puce rouge">à commander</span>' : ""}</td><td class="d">${st.enRoute ? nf(st.enRoute) : "—"}</td><td class="d">${+x.seuil ? nf(x.seuil) : "—"}</td><td class="d"><button class="ghost petit" data-ek="${esc(x.code)}">+ Entrée</button> <button class="ghost petit" data-sk="${esc(x.code)}">− Sortie</button></td></tr>`; }).join("")}</tbody></table></div></div>`; }).join("") || `<div class="card">${vide("stock", "Aucun composant", "Créez vos composants : cartes électroniques, cellules, boîtiers, filament…")}</div>`}
+  <div class="card" id="cMvK"><div class="h">Derniers mouvements de composants <small>${recents.length} sur ${tousK.length}</small></div><div id="lMvK">${tableMvc(recents)}</div>${tousK.length > recents.length ? `<p style="margin:12px 0 0"><button class="ghost petit" id="bPlusK">Afficher plus de lignes</button></p>` : ""}<p class="muted" style="margin:10px 0 0">Cliquez sur un composant pour voir d'où vient son stock et tout son historique.${MOI.admin ? ` ${I("poubelle")} supprime une ligne saisie par erreur.` : ""}</p></div>
+  <p class="muted" style="margin-top:12px">Les commandes passées dans Achats entrent aussi ici automatiquement quand leur envoi est marqué « arrivé ». N'utilisez « Entrée de composants » que pour ce qui n'est pas saisi dans Achats (sinon il serait compté deux fois).</p>`;
+  $("bNK2").onclick = () => formComposant(); $("bInvK2").onclick = inventaireComp;
+  $("bEntK").onclick = () => mouvementComp("entree"); $("bSortK").onclick = () => mouvementComp("sortie");
+  V.querySelectorAll("[data-sk]").forEach(b => b.onclick = e => { e.stopPropagation(); mouvementComp("sortie", b.dataset.sk); });
+  V.querySelectorAll("[data-ek]").forEach(b => b.onclick = e => { e.stopPropagation(); mouvementComp("entree", b.dataset.ek); });
+  V.querySelectorAll("tr[data-dk]").forEach(r => r.onclick = () => detailComp(r.dataset.dk));
+  brancherMvc($("lMvK"), afficher);
+  if ($("bPlusK")) $("bPlusK").onclick = () => { MVC_LIM += 100; afficher(); };
+}
+// entree ou sortie de plusieurs composants d'un coup
+function mouvementComp(type, code0) {
+  const L = Object.values(COMP).sort((a, b) => (a.categorie || "").localeCompare(b.categorie || "") || a.nom.localeCompare(b.nom)), entree = type === "entree", prixOk = peut("achats");
+  const opt = sel => CATS_COMP.map(c => { const l = L.filter(x => (x.categorie || "Autre") === c); return l.length ? `<optgroup label="${esc(c)}">${l.map(x => `<option value="${esc(x.code)}" ${x.code === sel ? "selected" : ""}>${esc(x.nom)}</option>`).join("")}</optgroup>` : ""; }).join("");
+  const ligne = sel => `<div class="champs kL" style="grid-template-columns:minmax(0,2.4fr) .8fr ${entree && prixOk ? "1fr " : ""}auto;align-items:end;margin-bottom:8px"><label>Composant<select name="c">${opt(sel)}</select></label><label>Quantité<input name="q" inputmode="decimal"></label>${entree && prixOk ? `<label>Prix unitaire (facultatif)<input name="pu" inputmode="decimal"></label>` : ""}<button type="button" class="ghost petit" data-rm>✕</button></div>`;
+  const d = fenetre(`<h2>${entree ? "Entrée de composants" : "Sortie de composants"}</h2><p class="muted" style="margin:0 0 14px">${entree ? "Réception de cartes électroniques, cellules, boîtiers, filament… qui ne passe pas par une commande dans Achats." : "Ce qui part du stock en dehors de la production : consommé, cassé, perdu, donné."}</p>
+    <form id="fK2"><div id="kl">${ligne(code0)}</div><p><button type="button" class="ghost petit" id="bAjK">${I("plus")} Autre composant</button></p>
+    <div class="champs">${entree ? (prixOk ? `<label>Devise des prix<select name="dv"><option value="FCFA">F CFA</option><option value="EUR" ${devisePref() === "EUR" ? "selected" : ""}>€ euro</option></select></label>` : "") : `<label>Motif<select name="motif">${MOTIFS_SORTIE.map(m => `<option>${esc(m)}</option>`).join("")}</select></label>`}
+      <label>Date<input name="date" type="date" value="${aujourdhui()}" max="${aujourdhui()}"></label><label class="large">Note<input name="note" placeholder="${entree ? "Fournisseur, colis du…" : "Réparation GreenCore de M. …"}"></label></div>
+    <p class="muted" id="kInfo"></p><div class="pied"><button type="button" class="ghost" data-fermer>Annuler</button><button class="vif" id="bOkK">${I("ok")} Enregistrer</button></div></form>`, false, true);
+  const f = d.querySelector("#fK2");
+  const lignes = () => [...f.querySelectorAll(".kL")].map(x => ({ code: x.querySelector("[name=c]").value, qte: num(x.querySelector("[name=q]").value) || 0, pu: num(x.querySelector("[name=pu]")?.value) })).filter(l => l.code && l.qte > 0);
+  const maj = () => { $("kInfo").innerHTML = lignes().map(l => { const s = stockComp(l.code).stock, apres = entree ? s + l.qte : s - l.qte; return `${esc(COMP[l.code]?.nom || l.code)} : ${nf(s)} → <b class="${apres < 0 ? "neg" : ""}">${nf(apres)}</b>`; }).join(" · "); };
+  $("bAjK").onclick = () => { $("kl").insertAdjacentHTML("beforeend", ligne()); maj(); };
+  f.addEventListener("click", e => { if (e.target.closest("[data-rm]") && f.querySelectorAll(".kL").length > 1) { e.target.closest(".kL").remove(); maj(); } });
+  f.addEventListener("input", maj); f.addEventListener("change", maj); maj();
+  f.addEventListener("submit", async ev => {
+    ev.preventDefault(); const Ls = lignes(); if (!Ls.length) return toast("Indiquez au moins une quantité.", 1);
+    if (!entree) { const trop = Ls.find(l => l.qte > stockComp(l.code).stock); if (trop && !confirm(`${COMP[trop.code].nom} : vous sortez plus que le stock connu (${nf(stockComp(trop.code).stock)}). Continuer quand même ?`)) return; }
+    $("bOkK").disabled = true; const now = new Date().toISOString(), id = nouvelId(entree ? "ENT-" : "SOR-"), date = f.date.value || aujourdhui(), dv = f.dv?.value || "FCFA";
+    try {
+      const b = writeBatch(db), prixMaj = {};
+      Ls.forEach((l, i) => { const m = { date, le: now, code: l.code, qte: entree ? l.qte : -l.qte, type, ref: id, par: MOI.nom, ...(f.note.value.trim() ? { note: f.note.value.trim() } : {}), ...(entree ? {} : { motif: f.motif.value }) };
+        b.set(doc(db, "mouvements_comp", id + "-" + i), m); CONSO.push({ id: id + "-" + i, ...m });
+        if (entree && l.pu > 0) { const h = prixMaj[l.code] || [...(COMP[l.code].prix_hist || [])]; h.push({ date, prix: Math.round(l.pu * (dv === "EUR" ? taux() : 1) * 100) / 100, eur: dv === "EUR" ? l.pu : null, note: "entrée de stock", par: MOI.nom, le: now }); prixMaj[l.code] = h; } });
+      for (const [c, h] of Object.entries(prixMaj)) { b.update(doc(db, "composants", c), { prix_hist: h }); COMP[c].prix_hist = h; }
+      if (Object.keys(prixMaj).length) retenirDevise(dv);
+      await b.commit(); fermer(); toast(entree ? "Entrée enregistrée." : "Sortie enregistrée."); afficher();
+    } catch (err) { toast("Échec : " + err.message, 1); $("bOkK").disabled = false; }
+  });
+}
 async function besoinCellules(prods) {
   const z = $("besoin"); if (!z) return;
   let libresAtelier = null; try { libresAtelier = (await getCountFromServer(query(collection(db, "cellules"), where("pack", "==", null)))).data().count; } catch (e) {}
@@ -1354,14 +1516,7 @@ async function vAchats(arg) {
           <td class="d">${p ? `<b>${F(p.f)}</b><br><span class="muted" style="font-size:11px">${esc(libPrix(p))}</span>` : '<span class="puce or">à renseigner</span>'}</td>
           <td class="d"><b class="${x.seuil && s.stock <= x.seuil ? "neg" : ""}">${nf(s.stock)}</b>${s.enRoute ? `<br><span class="muted">+${nf(s.enRoute)} en route</span>` : ""}</td><td style="white-space:normal;max-width:240px" class="muted">${esc(u.join(", ")) || "—"}</td></tr>`; }).join("")}</tbody></table></div></div>`; }).join("");
     $("bNK").onclick = () => formComposant();
-    $("bInvK").onclick = () => { const L = Object.values(COMP).sort((a, b) => (a.categorie || "").localeCompare(b.categorie || "") || a.nom.localeCompare(b.nom));
-      const d = fenetre(`<h2>Inventaire des composants</h2><p class="muted" style="margin:0 0 12px">Comptez ce que vous avez réellement et saisissez la quantité. Laissez vide ce que vous ne comptez pas. L'écart est enregistré.</p>
-        <div class="scroll" style="max-height:60vh;overflow-y:auto"><table><thead><tr><th>Composant</th><th class="d">Stock actuel</th><th class="d">Compté</th></tr></thead><tbody>${L.map(c => `<tr><td>${esc(c.nom)}<br><span class="muted">${esc(c.categorie || "")}</span></td><td class="d">${nf(stockComp(c.code).stock)}</td><td class="d"><input class="iv" data-c="${esc(c.code)}" inputmode="numeric" style="width:90px;min-height:34px"></td></tr>`).join("")}</tbody></table></div>
-        <div class="pied"><button class="ghost" data-fermer>Annuler</button><button class="vif" id="bIV">Enregistrer l'inventaire</button></div>`, false, true);
-      d.querySelector("#bIV").onclick = async () => { const xs = [...d.querySelectorAll(".iv")].filter(x => x.value !== "" && num(x.value) !== null); if (!xs.length) return toast("Aucune quantité saisie.", 1);
-        const b = writeBatch(db), id = nouvelId("INV-"), now = new Date().toISOString();
-        xs.forEach((x, i) => { const c = x.dataset.c, e = num(x.value) - stockComp(c).stock; if (!e) return; const m = { date: aujourdhui(), le: now, code: c, qte: e, type: "inventaire", ref: id, par: MOI.nom }; b.set(doc(db, "mouvements_comp", id + "-" + i), m); CONSO.push(m); });
-        await b.commit(); fermer(); toast("Inventaire enregistré."); afficher(); }; };
+    $("bInvK").onclick = inventaireComp;
     Z.querySelectorAll("[data-k]").forEach(x => x.onclick = () => formComposant(COMP[x.dataset.k]));
   }
   if (ongletA === "prix") {
@@ -1493,6 +1648,14 @@ function formEnvoi(e) {
   });
 }
 
+function inventaireComp() { const L = Object.values(COMP).sort((a, b) => (a.categorie || "").localeCompare(b.categorie || "") || a.nom.localeCompare(b.nom));
+      const d = fenetre(`<h2>Inventaire des composants</h2><p class="muted" style="margin:0 0 12px">Comptez ce que vous avez réellement et saisissez la quantité. Laissez vide ce que vous ne comptez pas. L'écart est enregistré.</p>
+        <div class="scroll" style="max-height:60vh;overflow-y:auto"><table><thead><tr><th>Composant</th><th class="d">Stock actuel</th><th class="d">Compté</th></tr></thead><tbody>${L.map(c => `<tr><td>${esc(c.nom)}<br><span class="muted">${esc(c.categorie || "")}</span></td><td class="d">${nf(stockComp(c.code).stock)}</td><td class="d"><input class="iv" data-c="${esc(c.code)}" inputmode="numeric" style="width:90px;min-height:34px"></td></tr>`).join("")}</tbody></table></div>
+        <div class="pied"><button class="ghost" data-fermer>Annuler</button><button class="vif" id="bIV">Enregistrer l'inventaire</button></div>`, false, true);
+      d.querySelector("#bIV").onclick = async () => { const xs = [...d.querySelectorAll(".iv")].filter(x => x.value !== "" && num(x.value) !== null); if (!xs.length) return toast("Aucune quantité saisie.", 1);
+        const b = writeBatch(db), id = nouvelId("INV-"), now = new Date().toISOString();
+        xs.forEach((x, i) => { const c = x.dataset.c, e = num(x.value) - stockComp(c).stock; if (!e) return; const m = { date: aujourdhui(), le: now, code: c, qte: e, type: "inventaire", ref: id, par: MOI.nom }; b.set(doc(db, "mouvements_comp", id + "-" + i), m); CONSO.push({ id: id + "-" + i, ...m }); });
+        await b.commit(); fermer(); toast("Inventaire enregistré."); afficher(); };}
 function formComposant(x) {
   const ed = !!x, n = Object.keys(COMP).filter(k => /^CMP-\d+$/.test(k)).map(k => +k.slice(4)).reduce((a, b) => Math.max(a, b), 0) + 1;
   x = x || { code: "CMP-" + String(n).padStart(2, "0"), nom: "", categorie: "Électronique", unite: "pièce", poids_g: "", prix_ref: "", seuil: "", fournisseur: "", notes: "" };
@@ -1622,7 +1785,7 @@ function production(code) {
     const id = nouvelId("PRD-"), now = new Date().toISOString();
     await runTransaction(db, async tx => { const s = await tx.get(doc(db, "stocks", code)), st = etatStock(s); st.q[emp] = (st.q[emp] || 0) + q; ecrireStock(tx, code, st);
       tx.set(doc(db, "mouvements", id), { date: aujourdhui(), le: now, code, emplacement: emp, qte: q, type: "production", ref: id, par: MOI.nom });
-      (n?.lignes || []).forEach((l, i) => { const m = { date: aujourdhui(), le: now, code: l.comp, qte: -l.qte * q, type: "production", produit: code, ref: id, par: MOI.nom }; tx.set(doc(db, "mouvements_comp", id + "-" + i), m); CONSO.push(m); }); });
+      (n?.lignes || []).forEach((l, i) => { const m = { date: aujourdhui(), le: now, code: l.comp, qte: -l.qte * q, type: "production", produit: code, ref: id, par: MOI.nom }; tx.set(doc(db, "mouvements_comp", id + "-" + i), m); CONSO.push({ id: id + "-" + i, ...m }); }); });
     fermer(); toast(q + " × " + p.nom + " ajouté(s) au stock."); afficher(); });
 }
 function formProduit(p, photo, atelierCodes) {

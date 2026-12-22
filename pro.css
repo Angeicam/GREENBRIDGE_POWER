@@ -229,3 +229,12 @@ nav#menu a.ext{color:#9FB3A6;font-size:14px}
   .card .h{flex-wrap:wrap;row-gap:4px}.card .h small{flex-basis:100%;font-size:13px;line-height:1.35}
   .champs .case{min-height:44px}
 }
+/* detail du stock et suppression d'une ligne */
+tr.clic{cursor:pointer}
+tr.clic:hover td{background:rgba(16,185,129,.05)}
+.det{font-size:12px;font-weight:600;white-space:nowrap}
+tr.clic:hover .det{color:var(--vert,#0f7a55)}
+button.suppr{padding:6px 8px;min-height:0;color:#b42318;border-color:#f3c7c2}
+button.suppr:hover{background:#fdecea}
+button.suppr .i{width:16px;height:16px}
+table.mvts td{vertical-align:top}
