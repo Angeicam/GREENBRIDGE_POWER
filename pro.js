@@ -413,6 +413,33 @@ function brancherPeriode(idChips = "per") {
   V.querySelectorAll("[data-pre]").forEach(b => b.onclick = () => { MEM.periode = b.dataset.pre.split(","); garder(); afficher(); });
   $(idChips)?.querySelectorAll("[data-m]").forEach(b => b.onclick = () => { const m = b.dataset.m, s = new Set(periode()); s.has(m) && s.size > 1 ? s.delete(m) : s.add(m); MEM.periode = [...s]; garder(); afficher(); });
 }
+// ---------- apports / dépenses : qui a réellement mis l'argent (v35)
+const CAISSE = "Caisse société";
+const apportCompte = a => !a.doublon_de;               // un apport marqué doublon est déjà compté comme dépense
+const financeur = d => (d.finance_par || "").trim() || d.personne;   // celui qui a fourni l'argent
+function contributions(app, dep) {
+  const R = {}, g = n => (R[n] ||= { dep: 0, nbDep: 0, verse: 0, recu: 0, aClasser: 0, net: 0 });
+  for (const d of dep) { const f = financeur(d); if (f && f !== CAISSE) { g(f).dep += +d.montant || 0; g(f).nbDep++; } }
+  for (const a of app) { if (!apportCompte(a) || !a.personne) continue; const m = +a.montant || 0; g(a.personne).verse += m;
+    if (a.remis_a && a.remis_a !== CAISSE && a.remis_a !== a.personne) g(a.remis_a).recu += m; if (!a.remis_a) g(a.personne).aClasser += m; }
+  for (const n in R) R[n].net = R[n].dep + R[n].verse - R[n].recu;
+  return R;
+}
+function rapprochements(app, dep) {
+  const kw = t => new Set((String(t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").match(/[a-z0-9]{5,}/g) || []).map(w => w.slice(0, 6)));
+  const mo = x => { const d = new Date((x || "") + "T12:00"); return isNaN(d) ? 0 : d.getFullYear() * 12 + d.getMonth(); };
+  const pris = new Set(app.filter(a => a.doublon_de).map(a => a.doublon_de)), out = [];
+  for (const a of app) {
+    if (a.doublon_de || a.remis_a || a.rappro_ok) continue;
+    const ka = kw(a.libelle), d = dep.find(d => !pris.has(d.id) && financeur(d) === a.personne && Math.abs((+d.montant || 0) - (+a.montant || 0)) <= Math.max(0.05 * (+a.montant || 0), 650)
+      && Math.abs(mo(d.date) - mo(a.date)) <= 2 && [...kw(d.libelle)].some(w => ka.has(w)));
+    if (d) pris.add(d.id);
+    out.push({ a, d: d || null });
+  }
+  return out.sort((x, y) => (!!y.d - !!x.d) || (y.a.montant - x.a.montant));
+}
+const tresoComptee = () => { const T = OBJ.tresorerie_comptee; if (!T || !T.date) return null;
+  return (+T.caisse || 0) + (+T.mobile || 0) + (+T.banque || 0) + Object.values(T.en_main || {}).reduce((s, x) => s + (+x || 0), 0); };
 // toutes les donnees utiles en une fois
 async function chiffres(ms) {
   const [toutesV, dep, app, pcs] = await Promise.all([toutes("ventes"), toutes("depenses"), toutes("apports"), toutes("precommandes").catch(() => [])]);
@@ -421,10 +448,11 @@ async function chiffres(ms) {
   // periode precedente de meme longueur
   let p0 = ms[0]; const prec = []; for (let i = 0; i < ms.length; i++) { p0 = moisPrecedent(p0); prec.unshift(p0); }
   const bloc = set => { const v = va.filter(dans(set)), ca = somme(v, x => x.total), cout = somme(v, coutVente);
-    return { v, ca, enc: somme(v, x => x.paye), cout, marge: ca - cout, art: somme(v, x => somme(x.lignes, l => l.qte || 1)), dep: somme(dep.filter(dans(set)), d => d.montant), app: somme(app.filter(dans(set)), a => a.montant) }; };
+    return { v, ca, enc: somme(v, x => x.paye), cout, marge: ca - cout, art: somme(v, x => somme(x.lignes, l => l.qte || 1)), dep: somme(dep.filter(dans(set)), d => d.montant), app: somme(app.filter(apportCompte).filter(dans(set)), a => a.montant) }; };
   const P1 = bloc(ms), P0 = bloc(prec);
   const fixesM = (CFG.charges_fixes || []).reduce((s, c) => s + (+c.montant || 0), 0), n = ms.length;
-  const totApp = somme(app, a => a.montant), totDep = somme(dep, d => d.montant), encTot = somme(va, v => v.paye) + acomptesPre, treso = totApp - totDep + encTot;
+  const totApp = somme(app.filter(apportCompte), a => a.montant), totDep = somme(dep, d => d.montant), encTot = somme(va, v => v.paye) + acomptesPre, tresoCalc = totApp - totDep + encTot, tc = tresoComptee(), treso = tc ?? tresoCalc,
+    tresoSource = tc !== null ? "comptée le " + dateFr(OBJ.tresorerie_comptee.date) : "estimation non vérifiée";
   const credits = va.filter(v => v.reste > 0), ages = { "0-30 j": 0, "31-60 j": 0, "61-90 j": 0, "+90 j": 0 };
   for (const v of credits) { const j = (Date.now() - new Date(v.date + "T12:00")) / 864e5; ages[j <= 30 ? "0-30 j" : j <= 60 ? "31-60 j" : j <= 90 ? "61-90 j" : "+90 j"] += v.reste; }
   const totCred = somme(credits, v => v.reste);
@@ -438,7 +466,7 @@ async function chiffres(ms) {
   const bfr = valStock + totCred;            // dettes fournisseurs non suivies : achats payés comptant
   const joursStock = coutMoy > 0 ? valStock / (coutMoy / 30) : null, dso = P1.ca ? (somme(P1.v, x => x.reste) / P1.ca) * 30 * n : null;
   const burn = depMoy - encMoy, runway = burn > 0 ? treso / burn : null;
-  return { acomptesPre, ms, prec, P1, P0, n, fixesM, totApp, totDep, encTot, treso, credits, totCred, ages, stP, stC, valStock, valRoute, depMoy, encMoy, coutMoy, besoinMois, reserveObj, bfr, joursStock, dso, burn, runway, va, dep, app };
+  return { acomptesPre, ms, prec, P1, P0, n, fixesM, totApp, totDep, encTot, treso, tresoCalc, tresoSource, credits, totCred, ages, stP, stC, valStock, valRoute, depMoy, encMoy, coutMoy, besoinMois, reserveObj, bfr, joursStock, dso, burn, runway, va, dep, app: app.filter(apportCompte) };
 }
 // indicateurs de sante : [titre, valeur, statut (ok|moyen|ko), explication, conseil]
 function sante(K) {
@@ -450,7 +478,7 @@ function sante(K) {
     ["Taux de marge brute", nf(pm) + " %", st(pm >= (OBJ.marge_pct || 35), pm >= (OBJ.marge_pct || 35) * .7), `Marge ${F(P1.marge)} sur ${F(P1.ca)} de ventes (objectif ${nf(OBJ.marge_pct || 35)} %).`, pm < (OBJ.marge_pct || 35) ? "Regardez les fiches de coût : prix trop bas, transport ou kit trop cher ?" : ""],
     ["Couverture des charges fixes", fix ? nf(P1.marge / fix * 100) + " %" : "—", fix ? st(P1.marge >= fix, P1.marge >= fix * .6) : "moyen", `La marge couvre ${F(P1.marge)} sur ${F(fix)} de charges fixes prévues.`, fix && P1.marge < fix ? `Il faut ${F(fix - P1.marge)} de marge en plus${P1.marge > 0 && P1.art ? `, soit environ ${nf(Math.ceil((fix - P1.marge) / (P1.marge / P1.art)))} articles de plus à la marge actuelle` : " : la marge actuelle est négative, revoir d'abord les prix et les coûts"}.` : ""],
     ["Encaissement", P1.ca ? nf(P1.enc / P1.ca * 100) + " %" : "—", P1.ca ? st(P1.enc >= P1.ca * .9, P1.enc >= P1.ca * .7) : "moyen", `${F(P1.enc)} encaissés. Reste dû par les clients (toutes périodes) : ${F(K.totCred)}.`, K.ages["+90 j"] + K.ages["61-90 j"] > 0 ? `${F(K.ages["+90 j"] + K.ages["61-90 j"])} ont plus de 60 jours : relancez en priorité.` : ""],
-    ["Réserve de trésorerie", K.besoinMois ? nf(K.treso / K.besoinMois, 1) + " mois" : "—", st(K.treso >= K.reserveObj, K.treso >= K.reserveObj / 2), `Objectif : ${OBJ.reserve_mois ?? 3} mois d'avance, soit ${F(K.reserveObj)}. Trésorerie estimée ${F(K.treso)}.`, K.treso < K.reserveObj ? `Manque ${F(K.reserveObj - K.treso)} pour atteindre ${OBJ.reserve_mois ?? 3} mois.` : ""],
+    ["Réserve de trésorerie", K.besoinMois ? nf(K.treso / K.besoinMois, 1) + " mois" : "—", st(K.treso >= K.reserveObj, K.treso >= K.reserveObj / 2), `Objectif : ${OBJ.reserve_mois ?? 3} mois d'avance, soit ${F(K.reserveObj)}. Trésorerie (${K.tresoSource}) : ${F(K.treso)}.`, K.treso < K.reserveObj ? `Manque ${F(K.reserveObj - K.treso)} pour atteindre ${OBJ.reserve_mois ?? 3} mois.` : ""],
     ["Stock immobilisé", F(K.valStock), K.joursStock === null ? "moyen" : st(K.joursStock <= 60, K.joursStock <= 120), K.joursStock === null ? "Pas assez de ventes récentes pour calculer la rotation." : `Environ ${nf(K.joursStock)} jours de ventes au prix de revient.`, K.joursStock > 90 ? "Trop d'argent dort dans le stock : promotions sur les produits lents, achats plus petits." : ""],
   ];
   const pts = { ok: 100, moyen: 55, ko: 15 }, score = Math.round(I.reduce((s, x) => s + pts[x[2]], 0) / I.length);
@@ -516,6 +544,24 @@ async function vAccueil() {
   $("bPDF").onclick = () => compteRenduPDF(ms);
 }
 
+// =====================================================================  TRÉSORERIE COMPTÉE (v35)
+function formTresorerie() {
+  const T = OBJ.tresorerie_comptee || {}, em = T.en_main || {};
+  const d = fenetre(`<h2>Compter la trésorerie</h2><p class="muted">Saisissez l'argent qui existe vraiment aujourd'hui, pas un calcul. C'est ce chiffre qui sert ensuite à la réserve, à la couverture et au compte rendu.</p><form id="fT"><div class="champs" style="margin-top:14px">
+    <label>Date du comptage<input name="date" type="date" value="${esc(aujourdhui())}" required></label>
+    <label>Caisse (espèces)<input name="caisse" inputmode="numeric" value="${esc(T.caisse ?? "")}" placeholder="0"></label>
+    <label>Mobile Money au nom de la société<input name="mobile" inputmode="numeric" value="${esc(T.mobile ?? "")}" placeholder="0"></label>
+    <label>Compte bancaire<input name="banque" inputmode="numeric" value="${esc(T.banque ?? "")}" placeholder="0"></label>
+    ${CFG.associes.map((a, i) => `<label>Argent de la société en main : ${esc(a)}<input name="m_${i}" inputmode="numeric" value="${esc(em[a] ?? "")}" placeholder="0"><span class="aide">ventes encaissées pas encore remises ni dépensées</span></label>`).join("")}
+  </div><p class="conv-live" id="tT"></p><div class="pied"><button type="button" class="ghost" data-fermer>Annuler</button><button class="vif">Enregistrer</button></div></form>`);
+  const f = d.querySelector("#fT"), tot = () => { let t = ["caisse", "mobile", "banque"].reduce((s, k) => s + (num(f[k].value) || 0), 0); CFG.associes.forEach((a, i) => t += num(f["m_" + i].value) || 0); $("tT").innerHTML = "Total : <b>" + F(t) + "</b>"; return t; };
+  f.addEventListener("input", tot); tot();
+  f.addEventListener("submit", async e => { e.preventDefault(); const o = { date: f.date.value, caisse: num(f.caisse.value) || 0, mobile: num(f.mobile.value) || 0, banque: num(f.banque.value) || 0, en_main: {}, saisi_par: MOI.nom, saisi_le: new Date().toISOString() };
+    CFG.associes.forEach((a, i) => { const v = num(f["m_" + i].value); if (v) o.en_main[a] = v; });
+    try { await setDoc(doc(db, "config", "objectifs"), { tresorerie_comptee: o }, { merge: true }); OBJ.tresorerie_comptee = o; fermer(); toast("Trésorerie enregistrée : " + F(tot()) + "."); afficher(); }
+    catch (err) { toast("Échec : " + err.message, 1); } });
+}
+
 // =====================================================================  PILOTAGE : santé, trésorerie, BFR, stock détaillé
 async function vPilotage() {
   const ms = periode(), K = await chiffres(ms), S = sante(K), mois = OBJ.reserve_mois ?? 3;
@@ -534,12 +580,12 @@ async function vPilotage() {
   <div class="grille g4" style="margin-bottom:16px">${S.I.map(tuileSante).join("")}</div>
   <div class="grille g2" style="margin-bottom:16px">
     <div class="card"><div class="h">Réserve de trésorerie <small>objectif : ${mois} mois d'avance</small></div>
-      <div style="display:flex;align-items:baseline;gap:12px;flex-wrap:wrap"><span class="gros ${K.treso < 0 ? "neg" : ""}">${F(K.treso)}</span><span class="muted">disponibles (estimation) · objectif ${F(K.reserveObj)}</span></div>
+      <div style="display:flex;align-items:baseline;gap:12px;flex-wrap:wrap"><span class="gros ${K.treso < 0 ? "neg" : ""}">${F(K.treso)}</span><span class="muted">${K.tresoSource === "estimation non vérifiée" ? '<span class="puce or">estimation non vérifiée</span>' : esc(K.tresoSource)} · objectif ${F(K.reserveObj)}</span>${peut("reglages") ? `<button class="ghost petit" id="bTC">${I("plus")} Compter la trésorerie</button>` : ""}</div>
       <div class="barre" style="height:16px;margin:12px 0 6px"><i style="width:${pR}%;background:${pR >= 100 ? "var(--A)" : pR >= 50 ? "var(--B)" : "var(--R)"}"></i></div>
       <div class="legende">${Array.from({ length: mois }, (_, i) => `<span>mois ${i + 1} : ${F(besoin * (i + 1))}</span>`).join("")}</div>
       <div class="analyse"><div><b>${F(besoin)}</b><span>Besoin par mois (charges fixes ou dépenses moyennes, le plus élevé)</span></div><div><b>${besoin ? nf(K.treso / besoin, 1) : "—"} mois</b><span>Couverture actuelle</span></div>
         <div><b class="${K.treso - K.reserveObj < 0 ? "neg" : "pos"}">${F(K.treso - K.reserveObj)}</b><span>${K.treso >= K.reserveObj ? "Excédent au-delà de l'objectif" : "Manque pour l'objectif"}</span></div><div><b>${K.runway ? nf(K.runway, 1) + " mois" : "∞"}</b><span>${K.runway ? "Autonomie au rythme actuel (dépenses > encaissements)" : "Les encaissements couvrent les dépenses"}</span></div></div>
-      <p class="muted" style="margin:12px 0 0;font-size:12px">Trésorerie = apports des associés + ventes encaissées − dépenses, depuis le début. Rythme moyen calculé sur les 3 derniers mois complets.</p></div>
+      <p class="muted" style="margin:12px 0 0;font-size:12px">${K.tresoSource === "estimation non vérifiée" ? `<b>Trésorerie pas encore comptée.</b> Le chiffre affiché est un calcul (apports − dépenses + ventes encaissées) : il est faux dès qu'un achat n'a été saisi qu'en apport. Cliquez sur « Compter la trésorerie » et saisissez l'argent réel (caisse, Mobile Money, banque, argent de la société en main de chaque associé).` : `Trésorerie = argent réellement compté (caisse + Mobile Money + banque + argent de la société en main des associés). Calcul théorique pour contrôle : ${F(K.tresoCalc)}, écart ${F(K.tresoCalc - K.treso)} : s'il est grand, des achats ont été saisis seulement en apport (voir Associés › À vérifier).`} Rythme moyen calculé sur les 3 derniers mois complets.</p></div>
     <div class="card"><div class="h">Besoin en fonds de roulement (BFR)</div>
       <table><tbody><tr><td>Stock (au prix de revient)</td><td class="d"><b>${F(K.valStock)}</b></td></tr><tr><td>+ Créances clients (reste à encaisser)</td><td class="d"><b>${F(K.totCred)}</b></td></tr>
         <tr><td>− Dettes fournisseurs <span class="muted">(achats payés comptant)</span></td><td class="d">0 F</td></tr><tr class="totaux"><td>BFR</td><td class="d">${F(K.bfr)}</td></tr>
@@ -548,7 +594,7 @@ async function vPilotage() {
       <p class="muted" style="margin:12px 0 0;font-size:12px">Le BFR est l'argent bloqué dans le stock et chez les clients. Pour garder ${mois} mois d'avance, il faut : trésorerie ≥ ${F(K.reserveObj)}, en plus de ce BFR.</p></div>
   </div>
   <div class="grille g2" style="margin-bottom:16px">
-    <div class="card"><div class="h">Évolution de la trésorerie <small>12 mois, cumul</small></div>${(() => { const L = listeMois(12).reverse(), av = L[0] + "-01"; let a = K.app.filter(x => (x.date || "") < av).reduce((s, x) => s + x.montant, 0), d = K.dep.filter(x => (x.date || "") < av).reduce((s, x) => s + x.montant, 0), e = K.va.filter(x => x.date < av).reduce((s, x) => s + x.paye, 0); const T = [], O = [];
+    <div class="card"><div class="h">Évolution de la trésorerie <small>calcul théorique, 12 mois, cumul</small></div>${(() => { const L = listeMois(12).reverse(), av = L[0] + "-01"; let a = K.app.filter(x => (x.date || "") < av).reduce((s, x) => s + x.montant, 0), d = K.dep.filter(x => (x.date || "") < av).reduce((s, x) => s + x.montant, 0), e = K.va.filter(x => x.date < av).reduce((s, x) => s + x.paye, 0); const T = [], O = [];
       for (const m of L) { a += K.app.filter(x => cleMois(x.date) === m).reduce((s, x) => s + x.montant, 0); d += K.dep.filter(x => cleMois(x.date) === m).reduce((s, x) => s + x.montant, 0); e += K.va.filter(x => cleMois(x.date) === m).reduce((s, x) => s + x.paye, 0); T.push(a - d + e); O.push(K.reserveObj); }
       return gCourbes([{ nom: "Trésorerie", coul: "#1E7A46", v: T }, { nom: `Objectif ${mois} mois`, coul: "#B4441C", v: O }], L.map(moisCourt)); })()}</div>
     <div class="card"><div class="h">Où est l'argent du stock</div>${Object.keys(parCat).length ? gDonut(Object.entries(parCat).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1])) : '<p class="muted">Stock vide ou sans prix.</p>'}</div>
@@ -558,9 +604,10 @@ async function vPilotage() {
     <tr class="totaux"><td colspan="${lieux.length + 5}">Total immobilisé ${K.valRoute ? `(+ ${F(K.valRoute)} en route)` : ""}</td><td class="d">${F(K.valStock)}</td><td></td></tr></tbody></table></div></div>
   <div class="card"><div class="h">Créances clients <a class="btn ghost petit" href="#/credits">Voir et encaisser</a></div><div class="grille g4">${Object.entries(K.ages).map(([k, v], i) => `<div class="kpi"><div class="ic ${["", "or", "rouge", "rouge"][i]}">${I("credits")}</div><div><span>${k}</span><b>${F(v)}</b></div></div>`).join("")}</div></div>`;
   brancherPeriode();
+  if ($("bTC")) $("bTC").onclick = formTresorerie;
   $("bPDF").onclick = () => compteRenduPDF(ms);
   $("bX").onclick = () => classeur("GreenBridge_pilotage_" + aujourdhui(), [["Indicateurs", [["Indicateur", "Valeur", "Statut", "Explication", "Conseil"], ...S.I.map(x => [x[0], x[1], { ok: "Bon", moyen: "À surveiller", ko: "Mauvais" }[x[2]], x[3], x[4]]), [], ["Note de santé /100", S.score]]],
-    ["Trésorerie et BFR", [["Poste", "Montant (F)"], ["Trésorerie estimée", Math.round(K.treso)], ["Objectif réserve " + mois + " mois", Math.round(K.reserveObj)], ["Besoin mensuel", Math.round(besoin)], ["Stock", Math.round(K.valStock)], ["Créances clients", Math.round(K.totCred)], ["BFR", Math.round(K.bfr)], ["En route", Math.round(K.valRoute)], ...Object.entries(K.ages).map(([k, v]) => ["Créances " + k, Math.round(v)])]],
+    ["Trésorerie et BFR", [["Poste", "Montant (F)"], ["Trésorerie (" + K.tresoSource + ")", Math.round(K.treso)], ["Calcul théorique (contrôle)", Math.round(K.tresoCalc)], ["Objectif réserve " + mois + " mois", Math.round(K.reserveObj)], ["Besoin mensuel", Math.round(besoin)], ["Stock", Math.round(K.valStock)], ["Créances clients", Math.round(K.totCred)], ["BFR", Math.round(K.bfr)], ["En route", Math.round(K.valRoute)], ...Object.entries(K.ages).map(([k, v]) => ["Créances " + k, Math.round(v)])]],
     ["Stock valorisé", [["Article", "Type", "Catégorie", "Quantité", "En route", "Coût unitaire (F)", "Valeur (F)"], ...K.stP.map(x => [x.nom, "Produit", x.cat, x.q, "", Math.round(x.cu), Math.round(x.val)]), ...K.stC.map(x => [x.nom, "Composant", x.cat, x.q, x.route, Math.round(x.cu), Math.round(x.val)])]]]);
 }
 
@@ -1853,7 +1900,7 @@ async function vDepenses() {
     fD = { mois: $("fm").value, cat: $("fc").value, pers: $("fp").value };
     sel = rows.filter(r => (!fD.mois || cleMois(r.date) === fD.mois) && (!fD.cat || r.categorie === fD.cat) && (!fD.pers || r.personne === fD.pers));
     const tot = sel.reduce((s, r) => s + r.montant, 0);
-    $("ld").innerHTML = sel.map(r => `<tr><td>${r.date?.startsWith("2025-12-01") && r.source === "import" ? "2025" : dateFr(r.date)}</td><td><span class="puce gris">${esc(r.categorie)}</span></td><td style="white-space:normal">${esc(r.libelle)}</td><td>${esc(r.personne)}</td>${col === "depenses" ? `<td>${esc(r.site || "")}</td>` : ""}<td class="d muted">${r.montant_eur ? nf(r.montant_eur, 2) : ""}</td><td class="d"><b>${F(r.montant)}</b></td><td><button class="ghost petit" data-e="${esc(r.id)}">Modifier</button></td></tr>`).join("")
+    $("ld").innerHTML = sel.map(r => `<tr><td>${r.date?.startsWith("2025-12-01") && r.source === "import" ? "2025" : dateFr(r.date)}</td><td><span class="puce gris">${esc(r.categorie)}</span></td><td style="white-space:normal">${esc(r.libelle)}</td><td>${esc(r.personne)}${col === "depenses" && r.finance_par ? `<br><span class="muted" style="font-size:12px">financé par ${esc(r.finance_par)}</span>` : ""}${col === "apports" && r.remis_a ? `<br><span class="muted" style="font-size:12px">remis à ${esc(r.remis_a)}</span>` : ""}${col === "apports" && r.doublon_de ? `<br><span class="puce gris">déjà compté en dépense</span>` : ""}</td>${col === "depenses" ? `<td>${esc(r.site || "")}</td>` : ""}<td class="d muted">${r.montant_eur ? nf(r.montant_eur, 2) : ""}</td><td class="d"><b>${F(r.montant)}</b></td><td><button class="ghost petit" data-e="${esc(r.id)}">Modifier</button></td></tr>`).join("")
       + `<tr class="totaux"><td colspan="${col === "depenses" ? 6 : 5}">${sel.length} ligne${sel.length > 1 ? "s" : ""}</td><td class="d">${F(tot)}</td><td></td></tr>`;
     const grp = k => { const o = {}; for (const r of sel) o[r[k] || "—"] = (o[r[k] || "—"] || 0) + r.montant; return Object.entries(o).sort((a, b) => b[1] - a[1]); };
     const hb = g => { const m = Math.max(1, ...g.map(x => x[1])); return g.map(([n, x]) => `<div class="hbar"><span style="font-size:13px">${esc(n)}</span><div class="barre"><i class="p" style="width:${x / m * 100}%"></i></div><b style="font-size:13px">${nf(x / tot * 100)} %</b></div>`).join("") || '<p class="muted">—</p>'; };
@@ -1866,8 +1913,8 @@ async function vDepenses() {
   $("bN").onclick = () => formFinance(col);
   $("bX").onclick = () => classeur("GreenBridge_" + col, [[col === "depenses" ? "Dépenses" : "Apports", lignesFinance(sel, col)]]);
 }
-const lignesFinance = (rows, col) => [["Date", "Catégorie", "Libellé", "Personne", "Montant (€)", "Montant (FCFA)", ...(col === "depenses" ? ["Site d'achat"] : []), "Pays"],
-  ...rows.map(r => [r.date, r.categorie, r.libelle, r.personne, r.montant_eur || "", r.montant, ...(col === "depenses" ? [r.site || ""] : []), r.pays || ""])];
+const lignesFinance = (rows, col) => [["Date", "Catégorie", "Libellé", "Personne", "Montant (€)", "Montant (FCFA)", ...(col === "depenses" ? ["Site d'achat", "Financé par"] : ["Remis à", "Déjà compté en dépense"]), "Pays"],
+  ...rows.map(r => [r.date, r.categorie, r.libelle, r.personne, r.montant_eur || "", r.montant, ...(col === "depenses" ? [r.site || "", r.finance_par || ""] : [r.remis_a || "", r.doublon_de ? "oui" : ""]), r.pays || ""])];
 function formFinance(col, r) {
   const e = !!r; r = r || { date: aujourdhui(), categorie: "", libelle: "", personne: MOI.nom, montant: "", devise: "FCFA", pays: "" };
   const cats = col === "depenses" ? CFG.categories_depenses : CFG.categories_apports;
@@ -1876,7 +1923,9 @@ function formFinance(col, r) {
     <label>Date<input name="date" type="date" value="${esc(r.date)}" required></label>
     <label>Catégorie<input name="categorie" list="lc" value="${esc(r.categorie)}" required><datalist id="lc">${cats.map(c => `<option value="${esc(c)}">`).join("")}</datalist></label>
     <label class="large">Libellé<input name="libelle" value="${esc(r.libelle)}" placeholder="${col === "depenses" ? "Achat coques + accessoires" : "Achat power bank case"}"></label>
-    <label>${col === "depenses" ? "Payé par" : "Associé"}<input name="personne" list="la" value="${esc(r.personne)}" required><datalist id="la">${[...CFG.associes, "Caisse société"].map(a => `<option value="${esc(a)}">`).join("")}</datalist></label>
+    <label>${col === "depenses" ? "Payé par" : "Associé qui apporte"}<input name="personne" list="la" value="${esc(r.personne)}" required><datalist id="la">${[...CFG.associes, "Caisse société"].map(a => `<option value="${esc(a)}">`).join("")}</datalist></label>
+    ${col === "depenses" ? `<label>Financé par <small class="muted">(si l'argent vient d'un autre associé)</small><input name="finance_par" list="la" value="${esc(r.finance_par || "")}" placeholder="vide = payé avec son propre argent"></label>`
+      : `<label>Argent remis à<select name="remis_a"><option value="">— à classer —</option>${[CAISSE, ...CFG.associes].map(a => `<option ${r.remis_a === a ? "selected" : ""}>${esc(a)}</option>`).join("")}</select><span class="aide">Si vous avez payé un achat vous-même, saisissez plutôt une dépense : elle compte automatiquement comme votre apport.</span></label>`}
     <label>Montant<input name="valeur" inputmode="decimal" value="${esc(valeur)}" required></label>
     <label>Devise<select name="devise"><option ${devise === "FCFA" ? "selected" : ""}>FCFA</option><option value="EUR" ${devise === "EUR" ? "selected" : ""}>€ euro</option></select></label>
     ${col === "depenses" ? `<label>Site d'achat<input name="site" value="${esc(r.site || "")}" placeholder="Aliexpress, Alibaba…"></label>` : ""}
@@ -1889,7 +1938,8 @@ function formFinance(col, r) {
     ev.preventDefault(); const fd = Object.fromEntries(new FormData(f)), v = num(fd.valeur); if (!v) return toast("Montant invalide.", 1);
     retenirDevise(fd.devise);
     const o = { date: fd.date, categorie: fd.categorie.trim(), libelle: fd.libelle.trim(), personne: fd.personne.trim(), montant: Math.round(fd.devise === "EUR" ? v * CFG.taux : v), montant_eur: fd.devise === "EUR" ? v : null, pays: fd.pays.trim(), saisi_par: MOI.nom, saisi_le: new Date().toISOString() };
-    if (col === "depenses") o.site = fd.site.trim();
+    if (col === "depenses") { o.site = fd.site.trim(); const fp = (fd.finance_par || "").trim(); o.finance_par = fp && fp !== o.personne ? fp : null; }
+    else o.remis_a = fd.remis_a || null;
     const base = e ? { ...r } : {}; delete base.id;
     await setDoc(doc(db, col, e ? r.id : nouvelId(col === "depenses" ? "D-" : "A-")), { ...base, ...o });
     fermer(); toast("Enregistré."); afficher();
@@ -1898,52 +1948,74 @@ function formFinance(col, r) {
 
 // =====================================================================  ASSOCIES
 const DEF_ASSOC = `<div class="alerte info" style="margin:0 0 16px">${'<svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v.01M12 11v6"/></svg>'}<div><b>Comment lire ces chiffres</b> (mêmes sources que votre « Synthèse financière ») :
-  <b>Apports</b> = l'argent que l'associé a mis dans la société (onglet Apports). <b>Achats et frais payés</b> = les dépenses de la société où il est indiqué comme payeur (onglet Dépenses) : souvent déjà couvertes par ses apports, c'est une information, pas une somme due.
+  <b>Contribution nette</b> = ce que l'associé a réellement mis : les dépenses dont il a fourni l'argent (payées par lui, ou payées par un autre mais « financées par » lui) + l'argent qu'il a versé − l'argent qu'il a reçu d'un autre associé. Un même achat n'est jamais compté deux fois : un apport marqué « déjà compté en dépense » est ignoré.
+  <b>Apports à classer</b> = apports dont on ne sait pas encore s'ils sont un achat (déjà en dépense ?) ou de l'argent remis : à traiter dans « À vérifier ».
   <b>Ventes encaissées</b> = l'argent des ventes qu'il a suivies et reçu. <b>À solder</b> = ventes livrées pas encore payées par le client. <b>Commandes en attente</b> = vendues mais pas encore fabriquées.</div></div>`;
-function statsAssoc(n, app, dep, va, totApp) {
-  const a = app.filter(x => x.personne === n), d = dep.filter(x => x.personne === n), v = va.filter(x => x.vendeur === n), s = (L, f) => L.reduce((t, x) => t + (+f(x) || 0), 0);
-  return { a, d, v, apports: s(a, x => x.montant), part: totApp ? s(a, x => x.montant) / totApp * 100 : 0, paye: s(d, x => x.montant), enc: s(v, x => x.paye), ca: s(v, x => x.total),
+function statsAssoc(n, app, dep, va, totApp, CT) {
+  CT = CT || contributions(app, dep); const c = CT[n] || { dep: 0, verse: 0, recu: 0, aClasser: 0, net: 0 }, totNet = Object.entries(CT).filter(([k]) => CFG.associes.includes(k)).reduce((t, [, x]) => t + Math.max(0, x.net), 0);
+  const a = app.filter(x => x.personne === n), d = dep.filter(x => financeur(x) === n || x.personne === n), v = va.filter(x => x.vendeur === n), s = (L, f) => L.reduce((t, x) => t + (+f(x) || 0), 0);
+  return { a, d, v, c, apports: c.net, part: totNet ? Math.max(0, c.net) / totNet * 100 : 0, paye: c.dep, enc: s(v, x => x.paye), ca: s(v, x => x.total),
     attente: s(v.filter(x => x.statut === "commande"), x => x.reste), solder: s(v.filter(x => x.statut === "credit"), x => x.reste), nbV: v.length };
 }
 async function vAssocies() {
   const [app, dep, vs] = await Promise.all([toutes("apports"), toutes("depenses"), toutes("ventes")]);
-  const va = comptees(vs), totApp = app.reduce((s, a) => s + a.montant, 0), totDep = dep.reduce((s, d) => s + d.montant, 0);
-  const noms = CFG.associes, S = noms.map(n => [n, statsAssoc(n, app, dep, va, totApp)]);
-  const parAn = {}; for (const a of app) { const k = !a.date ? "?" : a.date.startsWith("2025") ? "2025" : cleMois(a.date); parAn[k] = (parAn[k] || 0) + a.montant; }
+  const va = comptees(vs), totApp = app.filter(apportCompte).reduce((s, a) => s + a.montant, 0), totDep = dep.reduce((s, d) => s + d.montant, 0), CT = contributions(app, dep);
+  const noms = CFG.associes, S = noms.map(n => [n, statsAssoc(n, app, dep, va, totApp, CT)]), RP = peut("finances") ? rapprochements(app, dep) : [];
+  const totNet = S.reduce((t, [, s]) => t + s.c.net, 0), aClasser = S.reduce((t, [, s]) => t + s.c.aClasser, 0);
+  const parAn = {}; for (const a of app.filter(apportCompte)) { const k = !a.date ? "?" : a.date.startsWith("2025") ? "2025" : cleMois(a.date); parAn[k] = (parAn[k] || 0) + a.montant; }
   const ks = Object.keys(parAn).sort();
-  V.innerHTML = entete("Espace associés", "Ce que chacun a apporté, payé, vendu et encaissé. Cliquez sur un associé pour tout le détail.") + DEF_ASSOC +
-  `<div class="grille g4" style="margin-bottom:16px">${S.map(([n, s]) => `<div class="card assoc clic" data-href="#/associe/${encodeURIComponent(n)}" style="cursor:pointer"><div class="haut"><div class="avatar">${esc(n.slice(0, 1))}</div><div><b style="font-size:17px">${esc(n)}</b><div class="muted">${nf(s.part, 1)} % des apports</div></div></div>
+  V.innerHTML = entete("Espace associés", "Ce que chacun a réellement mis, vendu et encaissé. Cliquez sur un associé pour tout le détail.") + DEF_ASSOC + (RP.length ? `<div class="card" style="margin-bottom:16px"><div class="h">À vérifier : ${RP.length} apport${RP.length > 1 ? "s" : ""} à classer <small>pour que chaque paiement compte une seule fois</small></div>
+    <p class="muted" style="margin:0 0 10px">Pour chaque apport, dites ce que c'est. « Même paiement » : l'achat est déjà dans les dépenses, l'apport ne sera plus compté une 2e fois. « Créer la dépense » : vous avez payé un achat avec, il devient une dépense (compté une fois, comme votre apport). « Remis à » : argent donné à la caisse ou à un autre associé.</p>
+    <div class="scroll" style="max-height:460px;overflow-y:auto"><table><thead><tr><th>Apport</th><th>Associé</th><th class="d">Montant</th><th>Dépense qui lui ressemble</th><th>Action</th></tr></thead><tbody>
+    ${RP.map(({ a, d }) => `<tr><td>${dateFr(a.date)}<br><span style="white-space:normal">${esc(a.libelle || a.categorie)}</span></td><td>${esc(a.personne)}</td><td class="d"><b>${F(a.montant)}</b></td>
+      <td style="white-space:normal">${d ? `${dateFr(d.date)} · ${esc(d.libelle)} · <b>${F(d.montant)}</b>` : '<span class="muted">aucune</span>'}</td>
+      <td style="white-space:nowrap">${d ? `<button class="vif petit" data-rp="dbl" data-a="${esc(a.id)}" data-d="${esc(d.id)}">Même paiement</button> <button class="ghost petit" data-rp="non" data-a="${esc(a.id)}">Ce n'est pas le même</button>`
+        : `<button class="vif petit" data-rp="dep" data-a="${esc(a.id)}">Créer la dépense</button> <select class="petit" data-rp="remis" data-a="${esc(a.id)}"><option value="">Remis à…</option>${[CAISSE, ...noms.filter(n => n !== a.personne)].map(n => `<option>${esc(n)}</option>`).join("")}</select>`}</td></tr>`).join("")}</tbody></table></div></div>` : "") +
+  `<div class="grille g4" style="margin-bottom:16px">${S.map(([n, s]) => `<div class="card assoc clic" data-href="#/associe/${encodeURIComponent(n)}" style="cursor:pointer"><div class="haut"><div class="avatar">${esc(n.slice(0, 1))}</div><div><b style="font-size:17px">${esc(n)}</b><div class="muted">${nf(s.part, 1)} % des contributions</div></div></div>
     <div class="barre"><i class="p" style="width:${s.part}%"></i></div>
-    <dl><dt>Apports</dt><dd>${F(s.apports)}</dd><dt>Achats et frais payés</dt><dd>${F(s.paye)}</dd><dt>Ventes suivies</dt><dd>${s.nbV} · ${F(s.ca)}</dd><dt>Ventes encaissées</dt><dd>${F(s.enc)}</dd><dt>Commandes en attente</dt><dd>${F(s.attente)}</dd><dt>À solder (clients)</dt><dd class="${s.solder ? "neg" : ""}">${F(s.solder)}</dd></dl>
+    <dl><dt><b>Contribution nette</b></dt><dd><b>${F(s.c.net)}</b></dd><dt>Dépenses financées</dt><dd>${F(s.c.dep)}</dd><dt>+ Argent versé</dt><dd>${F(s.c.verse)}</dd><dt>− Argent reçu d'autres</dt><dd>${F(s.c.recu)}</dd>${s.c.aClasser ? `<dt>dont apports à classer</dt><dd class="neg">${F(s.c.aClasser)}</dd>` : ""}<dt>Ventes suivies</dt><dd>${s.nbV} · ${F(s.ca)}</dd><dt>Ventes encaissées</dt><dd>${F(s.enc)}</dd><dt>Commandes en attente</dt><dd>${F(s.attente)}</dd><dt>À solder (clients)</dt><dd class="${s.solder ? "neg" : ""}">${F(s.solder)}</dd></dl>
     <span class="btn ghost petit" style="justify-content:center">Voir le détail</span></div>`).join("")}</div>
-  <div class="grille g2" style="margin-bottom:16px"><div class="card"><div class="h">Répartition du capital apporté</div>${gDonut(S.map(([n, s]) => [n, s.apports]).filter(x => x[1] > 0).concat(app.filter(a => !noms.includes(a.personne)).length ? [["Autres", app.filter(a => !noms.includes(a.personne)).reduce((t, a) => t + a.montant, 0)]] : []))}
-      <div class="analyse"><div><b>${F(totApp)}</b><span>Total des apports</span></div><div><b>${F(totDep)}</b><span>Total des dépenses</span></div><div><b class="${totApp - totDep < 0 ? "neg" : "pos"}">${F(totApp - totDep)}</b><span>Reste (apports − dépenses)</span></div></div></div>
+  <div class="grille g2" style="margin-bottom:16px"><div class="card"><div class="h">Répartition des contributions</div>${gDonut(S.map(([n, s]) => [n, s.c.net]).filter(x => x[1] > 0))}
+      <div class="analyse"><div><b>${F(totNet)}</b><span>Total des contributions nettes</span></div><div><b>${F(totDep)}</b><span>Total des dépenses</span></div><div><b class="${aClasser ? "neg" : "pos"}">${F(aClasser)}</b><span>Apports encore à classer</span></div></div></div>
     <div class="card"><div class="h">Apports par période</div>${gBarres(ks.map(k => ({ l: k === "2025" ? "2025" : k === "?" ? "?" : moisCourt(k), v: parAn[k] })))}</div></div>
-  <div class="card"><div class="h">Tableau comparatif</div><div class="scroll"><table><thead><tr><th>Associé</th><th class="d">Apports</th><th class="d">Part</th><th class="d">Achats et frais payés</th><th class="d">Ventes suivies</th><th class="d">Encaissé</th><th class="d">À solder</th><th class="d">Commandes</th></tr></thead><tbody>
+  <div class="card"><div class="h">Tableau comparatif</div><div class="scroll"><table><thead><tr><th>Associé</th><th class="d">Contribution nette</th><th class="d">Part</th><th class="d">Dépenses financées</th><th class="d">Ventes suivies</th><th class="d">Encaissé</th><th class="d">À solder</th><th class="d">Commandes</th></tr></thead><tbody>
     ${S.map(([n, s]) => `<tr class="clic" data-href="#/associe/${encodeURIComponent(n)}"><td><b>${esc(n)}</b></td><td class="d">${F(s.apports)}</td><td class="d">${nf(s.part, 1)} %</td><td class="d">${F(s.paye)}</td><td class="d">${F(s.ca)}</td><td class="d">${F(s.enc)}</td><td class="d ${s.solder ? "neg" : ""}">${F(s.solder)}</td><td class="d">${F(s.attente)}</td></tr>`).join("")}
     <tr class="totaux"><td>Total</td><td class="d">${F(S.reduce((t, [, s]) => t + s.apports, 0))}</td><td class="d">${nf(S.reduce((t, [, s]) => t + s.part, 0), 1)} %</td><td class="d">${F(S.reduce((t, [, s]) => t + s.paye, 0))}</td><td class="d">${F(S.reduce((t, [, s]) => t + s.ca, 0))}</td><td class="d">${F(S.reduce((t, [, s]) => t + s.enc, 0))}</td><td class="d">${F(S.reduce((t, [, s]) => t + s.solder, 0))}</td><td class="d">${F(S.reduce((t, [, s]) => t + s.attente, 0))}</td></tr></tbody></table></div></div>`;
+  // actions du rapprochement
+  const maj = async (id, o, msg) => { try { await setDoc(doc(db, "apports", id), o, { merge: true }); toast(msg); afficher(); } catch (err) { toast("Échec : " + err.message, 1); } };
+  V.querySelectorAll("[data-rp]").forEach(el => {
+    const a = app.find(x => x.id === el.dataset.a); if (!a) return;
+    if (el.dataset.rp === "dbl") el.onclick = () => maj(a.id, { doublon_de: el.dataset.d }, "Compté une seule fois (dans les dépenses).");
+    if (el.dataset.rp === "non") el.onclick = () => maj(a.id, { rappro_ok: true }, "Noté : ce sont deux paiements différents.");
+    if (el.dataset.rp === "remis") el.onchange = () => el.value && maj(a.id, { remis_a: el.value }, "Noté : argent remis à " + el.value + ".");
+    if (el.dataset.rp === "dep") el.onclick = async () => { try {
+      const id = nouvelId("D-"), b = writeBatch(db), now = new Date().toISOString();
+      b.set(doc(db, "depenses", id), { date: a.date || aujourdhui(), categorie: a.categorie || "Achat marchandises / composants", libelle: a.libelle || "", personne: a.personne, montant: a.montant, montant_eur: a.montant_eur || null, site: "", pays: a.pays || "", source: "rapprochement", apport: a.id, saisi_par: MOI.nom, saisi_le: now });
+      b.set(doc(db, "apports", a.id), { doublon_de: id }, { merge: true }); await b.commit(); toast("Dépense créée : l'achat compte une fois, comme apport de " + a.personne + "."); afficher();
+    } catch (err) { toast("Échec : " + err.message, 1); } };
+  });
 }
 async function vAssocie(nom) {
   const [app, dep, vs] = await Promise.all([toutes("apports"), toutes("depenses"), toutes("ventes")]);
-  const va = comptees(vs), totApp = app.reduce((s, a) => s + a.montant, 0), s = statsAssoc(nom, app, dep, va, totApp);
+  const va = comptees(vs), totApp = app.filter(apportCompte).reduce((s, a) => s + a.montant, 0), s = statsAssoc(nom, app, dep, va, totApp);
   const grp = (L, k) => { const o = {}; for (const x of L) o[x[k] || "—"] = (o[x[k] || "—"] || 0) + x.montant; return Object.entries(o).sort((a, b) => b[1] - a[1]); };
   const d0 = x => x.date?.startsWith("2025-12-01") && x.source === "import" ? "2025" : dateFr(x.date);
   const moisA = {}; for (const a of s.a) { const k = !a.date ? "?" : a.date.startsWith("2025") ? "2025" : cleMois(a.date); moisA[k] = (moisA[k] || 0) + a.montant; }
   const tab = (L, cols, row, tot) => L.length ? `<div class="scroll" style="max-height:420px;overflow-y:auto"><table><thead><tr>${cols.map((c, i) => `<th class="${i >= cols.length - 2 ? "d" : ""}">${c}</th>`).join("")}</tr></thead><tbody>${L.map(row).join("")}${tot || ""}</tbody></table></div>` : '<p class="muted">Aucune ligne.</p>';
-  V.innerHTML = entete(esc(nom), `${nf(s.part, 1)} % du capital apporté`, `<a class="btn ghost" href="#/associes">${I("retour")} Associés</a><button class="ghost" id="bX">${I("dl")} Excel</button>`) + DEF_ASSOC +
+  V.innerHTML = entete(esc(nom), `${nf(s.part, 1)} % des contributions`, `<a class="btn ghost" href="#/associes">${I("retour")} Associés</a><button class="ghost" id="bX">${I("dl")} Excel</button>`) + DEF_ASSOC +
   `<div class="grille g4" style="margin-bottom:16px">
-    <div class="card kpi"><div class="ic bleu">${I("associes")}</div><div><span>Apports</span><b>${F(s.apports)}</b><span>${s.a.length} versement${s.a.length > 1 ? "s" : ""}</span></div></div>
-    <div class="card kpi"><div class="ic rouge">${I("depenses")}</div><div><span>Achats et frais payés</span><b>${F(s.paye)}</b><span>${s.d.length} dépense${s.d.length > 1 ? "s" : ""}</span></div></div>
+    <div class="card kpi"><div class="ic bleu">${I("associes")}</div><div><span>Contribution nette</span><b>${F(s.c.net)}</b><span>versé ${F(s.c.verse)} · reçu ${F(s.c.recu)}${s.c.aClasser ? ` · <span class="neg">${F(s.c.aClasser)} à classer</span>` : ""}</span></div></div>
+    <div class="card kpi"><div class="ic rouge">${I("depenses")}</div><div><span>Dépenses financées</span><b>${F(s.c.dep)}</b><span>${s.c.nbDep} dépense${s.c.nbDep > 1 ? "s" : ""}</span></div></div>
     <div class="card kpi"><div class="ic">${I("ventes")}</div><div><span>Ventes suivies</span><b>${F(s.ca)}</b><span>${s.nbV} vente${s.nbV > 1 ? "s" : ""} · encaissé ${F(s.enc)}</span></div></div>
     <div class="card kpi"><div class="ic or">${I("credits")}</div><div><span>À solder + commandes</span><b class="${s.solder + s.attente ? "neg" : ""}">${F(s.solder + s.attente)}</b><span>à solder ${F(s.solder)} · commandes ${F(s.attente)}</span></div></div></div>
   <div class="grille g3" style="margin-bottom:16px"><div class="card"><div class="h">Apports par catégorie</div>${s.a.length ? gDonut(grp(s.a, "categorie")) : '<p class="muted">Aucun apport.</p>'}</div>
-    <div class="card"><div class="h">Achats et frais payés par catégorie</div>${s.d.length ? gDonut(grp(s.d, "categorie")) : '<p class="muted">Aucune dépense.</p>'}</div>
+    <div class="card"><div class="h">Dépenses financées par catégorie</div>${s.d.length ? gDonut(grp(s.d.filter(x => financeur(x) === nom), "categorie")) : '<p class="muted">Aucune dépense.</p>'}</div>
     <div class="card"><div class="h">Apports dans le temps</div>${gBarres(Object.keys(moisA).sort().map(k => ({ l: k === "2025" || k === "?" ? k : moisCourt(k), v: moisA[k] })), { h: 190 })}</div></div>
   <div class="grille g2" style="margin-bottom:16px">
-    <div class="card"><div class="h">Apports <small>${F(s.apports)}</small></div>${tab([...s.a].sort((x, y) => (y.date || "").localeCompare(x.date || "")), ["Date", "Catégorie", "Libellé", "€", "F CFA"], x => `<tr><td>${d0(x)}</td><td><span class="puce gris">${esc(x.categorie)}</span></td><td style="white-space:normal">${esc(x.libelle)}</td><td class="d muted">${x.montant_eur ? nf(x.montant_eur, 2) : ""}</td><td class="d"><b>${F(x.montant)}</b></td></tr>`)}</div>
-    <div class="card"><div class="h">Achats et frais payés <small>${F(s.paye)}</small></div>${tab([...s.d].sort((x, y) => (y.date || "").localeCompare(x.date || "")), ["Date", "Catégorie", "Libellé", "Site", "F CFA"], x => `<tr><td>${d0(x)}</td><td><span class="puce gris">${esc(x.categorie)}</span></td><td style="white-space:normal">${esc(x.libelle)}</td><td class="muted">${esc(x.site || "")}</td><td class="d"><b>${F(x.montant)}</b></td></tr>`)}</div></div>
+    <div class="card"><div class="h">Apports <small>${F(s.apports)}</small></div>${tab([...s.a].sort((x, y) => (y.date || "").localeCompare(x.date || "")), ["Date", "Catégorie", "Libellé", "€", "F CFA"], x => `<tr${x.doublon_de ? ' style="opacity:.5"' : ""}><td>${d0(x)}</td><td><span class="puce gris">${esc(x.categorie)}</span></td><td style="white-space:normal">${esc(x.libelle)}${x.doublon_de ? ' <span class="puce gris">déjà compté en dépense</span>' : ""}${x.remis_a ? ` <span class="muted">· remis à ${esc(x.remis_a)}</span>` : ""}</td><td class="d muted">${x.montant_eur ? nf(x.montant_eur, 2) : ""}</td><td class="d"><b>${F(x.montant)}</b></td></tr>`)}</div>
+    <div class="card"><div class="h">Dépenses payées ou financées <small>${F(s.paye)} financés</small></div>${tab([...s.d].sort((x, y) => (y.date || "").localeCompare(x.date || "")), ["Date", "Catégorie", "Libellé", "Site", "F CFA"], x => `<tr><td>${d0(x)}</td><td><span class="puce gris">${esc(x.categorie)}</span></td><td style="white-space:normal">${esc(x.libelle)}${x.personne !== nom ? ` <span class="muted">· payé par ${esc(x.personne)}</span>` : ""}${financeur(x) !== nom ? ` <span class="puce gris">financé par ${esc(financeur(x))}</span>` : ""}</td><td class="muted">${esc(x.site || "")}</td><td class="d"><b>${F(x.montant)}</b></td></tr>`)}</div></div>
   <div class="card"><div class="h">Ventes suivies par ${esc(nom)} <small>${s.nbV} vente(s)</small></div>${tab([...s.v].sort((x, y) => y.date.localeCompare(x.date)), ["N°", "Date", "Produits", "Statut", "Total", "Reste"], x => `<tr class="clic" data-href="#/vente/${esc(x.id)}"><td><b>${esc(x.num || x.id)}</b></td><td>${dateFr(x.date)}</td><td style="white-space:normal">${esc(x.lignes.map(l => l.nom).join(", "))}${x.commentaire ? `<br><span class="muted">${esc(x.commentaire)}</span>` : ""}</td><td>${puceStatut(x.statut)}</td><td class="d">${F(x.total)}</td><td class="d ${x.reste ? "neg" : ""}">${x.reste ? F(x.reste) : "—"}</td></tr>`)}</div>`;
-  $("bX").onclick = () => classeur("GreenBridge_associe_" + nom, [["Apports", lignesFinance(s.a, "apports")], ["Achats et frais payés", lignesFinance(s.d, "depenses")], ...feuillesVentes(s.v)]);
+  $("bX").onclick = () => classeur("GreenBridge_associe_" + nom, [["Apports", lignesFinance(s.a, "apports")], ["Dépenses payées ou financées", lignesFinance(s.d, "depenses")], ...feuillesVentes(s.v)]);
 }
 
 // =====================================================================  COMPTE RENDU PDF (mise en page A4, « Enregistrer en PDF »)
@@ -1977,7 +2049,7 @@ async function compteRenduPDF(ms) {
     `Sur ${esc(per)}, GreenBridge a vendu <b>${nf(P1.art)} articles</b> pour <b>${F(P1.ca)}</b>${obj ? `, soit <b>${nf(P1.ca / obj * 100)} %</b> de l'objectif de ${F(obj)}` : ""}${P0.ca ? ` (${P1.ca >= P0.ca ? "+" : "−"}${nf(Math.abs((P1.ca - P0.ca) / P0.ca * 100))} % par rapport à la période précédente)` : ""}.`,
     `La marge brute atteint <b>${F(P1.marge)}</b>, soit <b>${nf(pm)} %</b> du chiffre d'affaires (objectif ${nf(OBJ.marge_pct || 35)} %), et couvre <b>${K.fixesM ? nf(P1.marge / (K.fixesM * n) * 100) : "—"} %</b> des charges fixes prévues.`,
     `<b>${F(P1.enc)}</b> ont été encaissés sur la période. Au total, <b>${F(K.totCred)}</b> restent dus par les clients, dont ${F(K.ages["+90 j"])} depuis plus de 90 jours.`,
-    `La trésorerie estimée est de <b>${F(K.treso)}</b>, soit <b>${K.besoinMois ? nf(K.treso / K.besoinMois, 1) : "—"} mois</b> de charges, pour un objectif de ${mois} mois. Le stock représente ${F(K.valStock)} immobilisés.`];
+    `La trésorerie (${K.tresoSource}) est de <b>${F(K.treso)}</b>, soit <b>${K.besoinMois ? nf(K.treso / K.besoinMois, 1) : "—"} mois</b> de charges, pour un objectif de ${mois} mois. Le stock représente ${F(K.valStock)} immobilisés.`];
   const html = `<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><title>GreenBridge · ${esc(titre)} · ${esc(per)}</title>
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@700;800;900&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
@@ -2029,7 +2101,7 @@ tr.tot td{font-weight:800;border-top:1.5px solid #0F3B2A;background:#F1F8F3}
   <div class="box resume" style="background:#F1F8F3;border-color:#CFE3D6">${resume.map(p => `<p>${p}</p>`).join("")}</div>
   <h2>Chiffres clés</h2><div class="g4">
     ${kp("Chiffre d'affaires", F(P1.ca), ev(P1.ca, P0.ca) + " vs période préc.")}${kp("Marge brute", `<i style="font-style:normal" class="${P1.marge < 0 ? "neg" : ""}">${F(P1.marge)}</i>`, nf(pm) + " % du CA")}${kp("Encaissé", F(P1.enc), P1.ca ? nf(P1.enc / P1.ca * 100) + " % des ventes" : "")}${kp("Articles vendus", nf(P1.art), ev(P1.art, P0.art) + (P1.v.length ? " · panier " + F(P1.ca / P1.v.length) : ""))}
-    ${kp("Dépenses", F(P1.dep), evD(P1.dep, P0.dep))}${kp("Apports associés", F(P1.app), "sur la période")}${kp("Reste à encaisser", F(K.totCred), K.ages["+90 j"] ? F(K.ages["+90 j"]) + " à +90 j" : "")}${kp("Trésorerie estimée", F(K.treso), K.besoinMois ? nf(K.treso / K.besoinMois, 1) + " mois de charges" : "")}</div>
+    ${kp("Dépenses", F(P1.dep), evD(P1.dep, P0.dep))}${kp("Apports associés", F(P1.app), "sur la période")}${kp("Reste à encaisser", F(K.totCred), K.ages["+90 j"] ? F(K.ages["+90 j"]) + " à +90 j" : "")}${kp("Trésorerie", F(K.treso), K.tresoSource + " · " + (K.besoinMois ? nf(K.treso / K.besoinMois, 1) + " mois de charges" : ""))}</div>
   <h2>Objectifs</h2><div class="g2"><div>${obj ? jg(`Chiffre d'affaires · ${F(P1.ca)} / ${F(obj)}`, P1.ca, obj) : ""}${OBJ.marge_pct ? jg(`Taux de marge · ${nf(pm)} % / ${nf(OBJ.marge_pct)} %`, pm, OBJ.marge_pct) : ""}${K.fixesM ? jg(`Marge / charges fixes · ${F(P1.marge)} / ${F(K.fixesM * n)}`, P1.marge, K.fixesM * n) : ""}${jg(`Réserve ${mois} mois · ${F(K.treso)} / ${F(K.reserveObj)}`, K.treso, K.reserveObj)}</div>
     <div>${objP.slice(0, 8).map(([c, q]) => jg(`${esc(P[c]?.nom || c)} · ${vendu(c)} / ${q * n}`, vendu(c), q * n)).join("")}</div></div>
   ${pied(1, "Synthèse")}</section>
@@ -2043,7 +2115,7 @@ tr.tot td{font-weight:800;border-top:1.5px solid #0F3B2A;background:#F1F8F3}
   ${pied(2, "Ventes et rentabilité")}</section>
 
 <section class="page">${ent(3, "Trésorerie et fonds de roulement", `Objectif des associés : garder ${mois} mois de charges d'avance, en plus de l'argent bloqué dans le stock et chez les clients.`)}
-  <div class="g4">${kp("Trésorerie estimée", F(K.treso), "apports + encaissé − dépenses")}${kp(`Objectif ${mois} mois`, F(K.reserveObj), F(K.besoinMois) + " par mois")}${kp("Couverture", (K.besoinMois ? nf(K.treso / K.besoinMois, 1) : "—") + " mois", `<span class="${K.treso >= K.reserveObj ? "pos" : "neg"}">${K.treso >= K.reserveObj ? "objectif atteint" : "manque " + F(K.reserveObj - K.treso)}</span>`)}${kp("Autonomie", K.runway ? nf(K.runway, 1) + " mois" : "∞", K.runway ? "au rythme actuel" : "encaissements ≥ dépenses")}</div>
+  <div class="g4">${kp("Trésorerie", F(K.treso), K.tresoSource)}${kp(`Objectif ${mois} mois`, F(K.reserveObj), F(K.besoinMois) + " par mois")}${kp("Couverture", (K.besoinMois ? nf(K.treso / K.besoinMois, 1) : "—") + " mois", `<span class="${K.treso >= K.reserveObj ? "pos" : "neg"}">${K.treso >= K.reserveObj ? "objectif atteint" : "manque " + F(K.reserveObj - K.treso)}</span>`)}${kp("Autonomie", K.runway ? nf(K.runway, 1) + " mois" : "∞", K.runway ? "au rythme actuel" : "encaissements ≥ dépenses")}</div>
   <h2>Évolution de la trésorerie</h2>${gCourbes([{ nom: "Trésorerie", coul: "#1E7A46", v: TR }, { nom: `Objectif ${mois} mois`, coul: "#B4441C", v: TR.map(() => K.reserveObj) }], L12.map(moisCourt), { h: 175 })}
   <div class="g2"><div><h2>Besoin en fonds de roulement</h2><table><tbody><tr><td>Stock au prix de revient</td><td class="d">${F(K.valStock)}</td></tr><tr><td>+ Créances clients</td><td class="d">${F(K.totCred)}</td></tr><tr><td>− Dettes fournisseurs</td><td class="d">0 F</td></tr><tr class="tot"><td>BFR</td><td class="d">${F(K.bfr)}</td></tr><tr><td>Marchandises en route</td><td class="d">${F(K.valRoute)}</td></tr><tr><td>Jours de stock</td><td class="d">${K.joursStock !== null ? nf(K.joursStock) + " j" : "—"}</td></tr></tbody></table></div>
     <div><h2>Créances clients par ancienneté</h2><table><tbody>${Object.entries(K.ages).map(([k, v]) => `<tr><td>${k}</td><td class="d ${v && /90|61/.test(k) ? "neg" : ""}">${F(v)}</td></tr>`).join("")}<tr class="tot"><td>Total dû</td><td class="d">${F(K.totCred)}</td></tr></tbody></table>
@@ -2056,16 +2128,16 @@ tr.tot td{font-weight:800;border-top:1.5px solid #0F3B2A;background:#F1F8F3}
   ${stock.slice(0, 10).map(x => `<tr><td><b>${esc(x.nom)}</b></td><td class="muted">${x.t}</td><td class="d">${nf(x.q)}</td><td class="d">${F(x.cu)}</td><td class="d"><b>${F(x.val)}</b></td><td class="d">${K.valStock ? nf(x.val / K.valStock * 100) + " %" : ""}</td></tr>`).join("") || '<tr><td colspan="6" class="muted">Aucun stock valorisé.</td></tr>'}</tbody></table>
   <div class="g2"><div><h2>Dépenses de la période <span class="muted" style="font:500 9pt Inter">${F(P1.dep)}</span></h2>${depCat.length ? gDonut(depCat) : '<p class="muted">Aucune dépense.</p>'}</div>
     <div><h2>Apports de la période <span class="muted" style="font:500 9pt Inter">${F(P1.app)}</span></h2><table><tbody>${grp(appP, a => a.personne, a => a.montant).map(([k, v]) => `<tr><td>${esc(k)}</td><td class="d">${F(v)}</td></tr>`).join("") || '<tr><td class="muted">Aucun apport.</td></tr>'}</tbody></table></div></div>
-  <h2>Associés (depuis le début)</h2><table><thead><tr><th>Associé</th><th class="d">Apports</th><th class="d">Part</th><th class="d">Achats et frais payés</th><th class="d">Ventes suivies</th><th class="d">Encaissé</th><th class="d">À solder</th></tr></thead><tbody>
+  <h2>Associés (depuis le début)</h2><table><thead><tr><th>Associé</th><th class="d">Contribution nette</th><th class="d">Part</th><th class="d">Dépenses financées</th><th class="d">Ventes suivies</th><th class="d">Encaissé</th><th class="d">À solder</th></tr></thead><tbody>
   ${assoc.map(([nm, s]) => `<tr><td><b>${esc(nm)}</b></td><td class="d">${F(s.apports)}</td><td class="d">${nf(s.part, 1)} %</td><td class="d">${F(s.paye)}</td><td class="d">${F(s.ca)}</td><td class="d">${F(s.enc)}</td><td class="d ${s.solder ? "neg" : ""}">${F(s.solder)}</td></tr>`).join("")}
-  <tr class="tot"><td>Total</td><td class="d">${F(K.totApp)}</td><td class="d">100 %</td><td class="d">${F(assoc.reduce((t, [, s]) => t + s.paye, 0))}</td><td class="d">${F(assoc.reduce((t, [, s]) => t + s.ca, 0))}</td><td class="d">${F(assoc.reduce((t, [, s]) => t + s.enc, 0))}</td><td class="d">${F(assoc.reduce((t, [, s]) => t + s.solder, 0))}</td></tr></tbody></table>
+  <tr class="tot"><td>Total</td><td class="d">${F(assoc.reduce((t, [, s]) => t + s.apports, 0))}</td><td class="d">100 %</td><td class="d">${F(assoc.reduce((t, [, s]) => t + s.paye, 0))}</td><td class="d">${F(assoc.reduce((t, [, s]) => t + s.ca, 0))}</td><td class="d">${F(assoc.reduce((t, [, s]) => t + s.enc, 0))}</td><td class="d">${F(assoc.reduce((t, [, s]) => t + s.solder, 0))}</td></tr></tbody></table>
   ${pied(4, "Stock, dépenses et associés")}</section>
 
 <section class="page">${ent(5, "Santé et priorités", "Note calculée sur 7 indicateurs ; les priorités sont classées de la plus urgente à la moins urgente.")}
   <div class="sante">${S.I.map(([t, v, s, e]) => `<div class="st" style="border-color:${coul[s]}"><span>${t}</span><b style="color:${coul[s]}">${v}</b><small>${e}</small></div>`).join("")}
     <div class="st" style="border-color:${cs};background:#0F3B2A;color:#fff"><span style="color:#CFE3D6">Note globale</span><b style="color:#fff">${S.score} / 100</b><small style="color:#CFE3D6">${mot}</small></div></div>
   <h2>Priorités pour la période suivante</h2>${actions.length ? actions.map(([s, t, c], i) => `<div class="prio" style="background:${s === "ko" ? "#FBE6DC" : "#FBF2D5"}"><b class="n" style="color:${coul[s]}">${i + 1}</b><div><b>${t}</b><div style="font-size:9pt">${c}</div></div></div>`).join("") : '<div class="prio" style="background:#E6F5EC"><b class="n">✓</b><div>Tous les indicateurs sont au vert.</div></div>'}
-  <div class="box" style="margin-top:6mm;font-size:8pt;color:#5E6B64"><b style="color:#0F2A1F">Méthode.</b> Prix de revient : moyenne pondérée des achats (transport compris) et nomenclature de chaque produit. Trésorerie estimée : apports des associés + ventes encaissées − dépenses, depuis le début. Besoin mensuel : le plus élevé entre les charges fixes prévues et la moyenne des dépenses des 3 derniers mois complets. Montants en francs CFA (1 € = ${nf(CFG.taux, 3)} F).</div>
+  <div class="box" style="margin-top:6mm;font-size:8pt;color:#5E6B64"><b style="color:#0F2A1F">Méthode.</b> Prix de revient : moyenne pondérée des achats (transport compris) et nomenclature de chaque produit. Trésorerie : argent réellement compté (caisse, Mobile Money, banque, argent en main des associés) ; à défaut, estimation apports − dépenses + ventes encaissées, signalée comme non vérifiée. Contribution d'un associé : dépenses dont il a fourni l'argent + argent versé − argent reçu d'un autre associé. Besoin mensuel : le plus élevé entre les charges fixes prévues et la moyenne des dépenses des 3 derniers mois complets. Montants en francs CFA (1 € = ${nf(CFG.taux, 3)} F).</div>
   <div style="display:flex;justify-content:space-between;margin-top:14mm;font-size:9pt"><div>Établi par <b>${esc(MOI.nom)}</b><br><span class="muted">${genere}</span></div><div style="text-align:right">Visa des associés<br><span class="muted">${CFG.associes.map(esc).join(" · ")}</span></div></div>
   ${pied(5, "Santé et priorités")}</section>
 <script>document.fonts && document.fonts.ready.then(()=>setTimeout(()=>window.print(),400));</script>
@@ -2157,7 +2229,7 @@ async function vReglages(arg) {
     f.addEventListener("input", oc); oc();
     f.addEventListener("submit", async e => { e.preventDefault(); const o = { ca_mensuel: num(f.ca_mensuel.value) || 0, marge_pct: num(f.marge_pct.value) || 0, reserve_mois: num(f.reserve_mois.value) ?? 3, produits: {} };
       for (const p of prods) { const n = num(f["p_" + p.code].value); if (n) o.produits[p.code] = n; }
-      await setDoc(doc(db, "config", "objectifs"), o); OBJ = o; toast("Objectifs enregistrés."); });
+      if (OBJ.tresorerie_comptee) o.tresorerie_comptee = OBJ.tresorerie_comptee; await setDoc(doc(db, "config", "objectifs"), o); OBJ = o; toast("Objectifs enregistrés."); });
   }
   if (ongletR === "societe") {
     R.innerHTML = `<form class="card" id="fS" style="max-width:760px"><div class="h">Informations imprimées sur les reçus et factures</div><div class="champs">
